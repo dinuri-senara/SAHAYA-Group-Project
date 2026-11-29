@@ -314,13 +314,15 @@ export const GuestEmergencyRequestPage: React.FC = () => {
 
       // Also sync to sahaya_requests in localStorage so Shelter Admin / Coordinators see it
       try {
-        const existingReqs = JSON.parse(localStorage.getItem('sahaya_requests') || '[]');
+        const storedReqs = localStorage.getItem('sahaya_requests');
+        const existingReqs = storedReqs ? JSON.parse(storedReqs) : [];
+        const nowIso = newRecord.createdAt || new Date().toISOString();
         const mappedReq = {
           id: trackingCode,
           citizenId: 'guest',
           citizenName: newRecord.contactName,
           citizenPhone: newRecord.contactPhone,
-          title: `${newRecord.category} (${trackingCode})`,
+          title: `${newRecord.category} SOS (${trackingCode})`,
           description: newRecord.description,
           category: newRecord.category.toLowerCase().includes('shelter') ? 'EmergencyShelter' : newRecord.category,
           urgency: newRecord.urgency,
@@ -331,8 +333,21 @@ export const GuestEmergencyRequestPage: React.FC = () => {
           peopleCount: newRecord.affectedCount,
           affectedCount: newRecord.affectedCount,
           status: 'Submitted',
-          statusHistory: [],
-          createdAt: newRecord.createdAt,
+          statusHistory: [
+            {
+              id: `h-sos-${Date.now()}`,
+              assistanceRequestId: trackingCode,
+              fromStatus: 'Submitted',
+              toStatus: 'Submitted',
+              newStatus: 'Submitted',
+              changedByName: newRecord.contactName || 'Guest Requester',
+              changedByEmail: 'emergency-sos@sahaya.org',
+              changedAt: nowIso,
+              timestamp: nowIso,
+              notes: 'Distress signal received via SAHAYA Unauthenticated Helpline.',
+            },
+          ],
+          createdAt: nowIso,
         };
         localStorage.setItem('sahaya_requests', JSON.stringify([mappedReq, ...existingReqs]));
       } catch {}

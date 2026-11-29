@@ -143,18 +143,49 @@ const defaultMockGuestRecords: Record<string, GuestEmergencyRecord> = {
   },
 };
 
-// Helper to match Sri Lankan phone formats (handles 07... vs +94 7... using last 8-9 digits)
-const matchesPhone = (targetPhone?: string, queryRaw?: string): boolean => {
-  if (!targetPhone || !queryRaw) return false;
+// Helper functions for robust Sri Lankan phone matching and status synchronization
+const matchesPhone = (targetPhone?: string, queryDigits?: string): boolean => {
+  if (!targetPhone || !queryDigits || queryDigits.length < 6) return false;
   const targetDigits = targetPhone.replace(/\D/g, '');
-  const queryDigits = queryRaw.replace(/\D/g, '');
-  if (queryDigits.length < 6) return false;
+  if (!targetDigits) return false;
   if (targetDigits === queryDigits) return true;
   if (targetDigits.includes(queryDigits) || queryDigits.includes(targetDigits)) return true;
+  // Match last 8 digits (handles 0773348812 vs 94773348812)
   const targetLast8 = targetDigits.slice(-8);
   const queryLast8 = queryDigits.slice(-8);
   if (targetLast8.length >= 8 && targetLast8 === queryLast8) return true;
   return false;
+};
+
+const mapRequestStatusToGuestStatus = (status?: string): 'Submitted' | 'UnderReview' | 'Dispatched' | 'Delivered' => {
+  switch (status) {
+    case 'Resolved':
+    case 'Delivered':
+    case 'Completed':
+      return 'Delivered';
+    case 'InProgress':
+    case 'Assigned':
+    case 'Dispatched':
+      return 'Dispatched';
+    case 'UnderReview':
+    case 'Approved':
+      return 'UnderReview';
+    case 'Submitted':
+    case 'Pending':
+    default:
+      return 'Submitted';
+  }
+};
+
+const formatTimelineTime = (rawTime?: string): string => {
+  if (!rawTime) return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  try {
+    const d = new Date(rawTime);
+    if (isNaN(d.getTime())) return rawTime;
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return rawTime;
+  }
 };
 
 export const GuestRequestTrackingPage: React.FC = () => {
@@ -180,7 +211,7 @@ export const GuestRequestTrackingPage: React.FC = () => {
     }
     raw = raw.replace(/^#/, '').trim();
     const query = raw.toUpperCase();
-    const cleanPhoneQuery = raw.replace(/\D/g, ''); // only digits
+    const cleanPhoneDigits = raw.replace(/\D/g, ''); // only digits
 
     setSearchError(null);
 
@@ -203,20 +234,52 @@ export const GuestRequestTrackingPage: React.FC = () => {
       });
     }
 
+    // Helper to sync latest coordinator/volunteer updates from sahaya_requests into a guest record
+    const syncLatestStatusFromRequests = (record: GuestEmergencyRecord): GuestEmergencyRecord => {
+      try {
+        const storedReqs = localStorage.getItem('sahaya_requests');
+        if (storedReqs) {
+          const reqs = JSON.parse(storedReqs);
+          const matchReq = reqs.find((r: any) =>
+            (r.id || '').toUpperCase() === record.referenceCode.toUpperCase()
+          );
+          if (matchReq) {
+            const mappedStatus = mapRequestStatusToGuestStatus(matchReq.status);
+            const mappedTimeline = (matchReq.statusHistory && matchReq.statusHistory.length > 0)
+              ? matchReq.statusHistory.map((h: any) => ({
+                  status: mapRequestStatusToGuestStatus(h.toStatus || h.newStatus || matchReq.status),
+                  title: `${h.toStatus || h.newStatus || matchReq.status} - ${h.changedByName || h.changedByEmail || 'Crisis Operations Command'}`,
+                  time: formatTimelineTime(h.changedAt || h.timestamp),
+                  notes: h.notes || 'Status updated by field coordination team.',
+                }))
+              : record.timeline;
+
+            return {
+              ...record,
+              status: mappedStatus,
+              timeline: mappedTimeline.length > 0 ? mappedTimeline : record.timeline,
+            };
+          }
+        }
+      } catch {}
+      return record;
+    };
+
     // Search guest records
     const guestMatch = allGuestRecords.find((r) => {
       const ref = r.referenceCode.toUpperCase();
       return (
         ref === query ||
         ref.includes(query) ||
-        (query.length >= 4 && query === ref.replace('EMG-', '')) ||
-        matchesPhone(r.contactPhone, cleanPhoneQuery)
+        (query.length >= 4 && ref.replace('EMG-', '') === query) ||
+        matchesPhone(r.contactPhone, cleanPhoneDigits)
       );
     });
 
     if (guestMatch) {
-      setActiveRecord(guestMatch);
-      setSearchParams({ code: guestMatch.referenceCode });
+      const synced = syncLatestStatusFromRequests(guestMatch);
+      setActiveRecord(synced);
+      setSearchParams({ code: synced.referenceCode });
       return;
     }
 
@@ -227,21 +290,22 @@ export const GuestRequestTrackingPage: React.FC = () => {
       return (
         ref === query ||
         ref.includes(query) ||
-        (query.length >= 4 && query === ref.replace('EMG-', '')) ||
-        matchesPhone(r.contactPhone, cleanPhoneQuery)
+        (query.length >= 4 && ref.replace('EMG-', '') === query) ||
+        matchesPhone(r.contactPhone, cleanPhoneDigits)
       );
     });
 
     if (mockMatch) {
-      setActiveRecord(mockMatch);
-      setSearchParams({ code: mockMatch.referenceCode });
+      const synced = syncLatestStatusFromRequests(mockMatch);
+      setActiveRecord(synced);
+      setSearchParams({ code: synced.referenceCode });
       return;
     }
 
-    // 3. Search in citizen requests (both localStorage 'sahaya_mock_requests' and api.getRequests())
+    // 3. Search in citizen requests (both localStorage 'sahaya_requests' and api.getRequests())
     try {
       let citRequests: any[] = [];
-      const storedCit = localStorage.getItem('sahaya_mock_requests');
+      const storedCit = localStorage.getItem('sahaya_requests');
       if (storedCit) {
         citRequests = JSON.parse(storedCit);
       }
@@ -251,15 +315,19 @@ export const GuestRequestTrackingPage: React.FC = () => {
 
       const foundCit = citRequests.find((cr) => {
         const idUpper = (cr.id || '').toUpperCase();
-        const citPhoneDigits = (cr.citizenPhone || cr.contactPhone || '').replace(/\D/g, '');
+        const refUpper = (cr.referenceCode || '').toUpperCase();
+        const citPhone = cr.citizenPhone || cr.contactPhone || '';
         return (
           idUpper === query ||
           idUpper.includes(query) ||
-          (cleanPhoneQuery.length >= 7 && citPhoneDigits.includes(cleanPhoneQuery))
+          refUpper === query ||
+          refUpper.includes(query) ||
+          matchesPhone(citPhone, cleanPhoneDigits)
         );
       });
 
       if (foundCit) {
+        const mappedStatus = mapRequestStatusToGuestStatus(foundCit.status);
         const mappedRecord: GuestEmergencyRecord = {
           referenceCode: foundCit.id,
           contactName: foundCit.citizenName || 'Citizen',
@@ -275,29 +343,24 @@ export const GuestRequestTrackingPage: React.FC = () => {
           longitude: foundCit.longitude || 79.887,
           description: foundCit.description || 'Assistance requested.',
           evidenceImages: foundCit.evidenceImages || [],
-          status:
-            foundCit.status === 'Resolved'
-              ? 'Delivered'
-              : foundCit.status === 'InProgress' || foundCit.status === 'Assigned'
-                ? 'Dispatched'
-                : 'Submitted',
+          status: mappedStatus,
           createdAt: foundCit.createdAt || new Date().toISOString(),
           timeline:
             foundCit.statusHistory && foundCit.statusHistory.length > 0
               ? foundCit.statusHistory.map((h: any) => ({
-                status: h.newStatus,
-                title: `${h.newStatus} - ${h.changedByName || 'Coordinator'}`,
-                time: new Date(h.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                notes: h.notes || 'Status updated by field coordination team.',
-              }))
+                  status: mapRequestStatusToGuestStatus(h.toStatus || h.newStatus || foundCit.status),
+                  title: `${h.toStatus || h.newStatus || foundCit.status} - ${h.changedByName || h.changedByEmail || 'Crisis Operations Command'}`,
+                  time: formatTimelineTime(h.changedAt || h.timestamp),
+                  notes: h.notes || 'Status updated by field coordination team.',
+                }))
               : [
-                {
-                  status: foundCit.status || 'Submitted',
-                  title: `Request ${foundCit.status || 'Registered'}`,
-                  time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                  notes: 'Request registered in SAHAYA Humanitarian Coordination Hub.',
-                },
-              ],
+                  {
+                    status: mappedStatus,
+                    title: `Request ${foundCit.status || 'Registered'}`,
+                    time: formatTimelineTime(foundCit.createdAt),
+                    notes: 'Request registered in SAHAYA Humanitarian Coordination Hub.',
+                  },
+                ],
         };
 
         setActiveRecord(mappedRecord);
@@ -327,12 +390,18 @@ export const GuestRequestTrackingPage: React.FC = () => {
   const getStatusStepIndex = (status: string) => {
     switch (status) {
       case 'Submitted':
+      case 'Pending':
         return 1;
       case 'UnderReview':
+      case 'Approved':
         return 2;
       case 'Dispatched':
+      case 'InProgress':
+      case 'Assigned':
         return 3;
       case 'Delivered':
+      case 'Resolved':
+      case 'Completed':
         return 4;
       default:
         return 1;

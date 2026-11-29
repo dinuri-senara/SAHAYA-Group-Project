@@ -594,13 +594,13 @@ export const RequestDetailPage: React.FC = () => {
                 <div key={h.id} className="relative pl-7 text-xs space-y-1">
                   <span className="absolute left-1.5 top-1.5 w-3 h-3 rounded-full bg-blue-600 dark:bg-blue-600 border-2 border-white ring-2 ring-slate-100" />
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-900">{h.newStatus}</span>
+                    <span className="font-bold text-slate-900">{h.newStatus || h.toStatus || 'Status Update'}</span>
                     <span className="text-[10px] text-slate-400">
                       {new Date(h.timestamp || (h as any).changedAt || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </span>
                   </div>
                   <p className="text-slate-500 text-[11px] leading-relaxed">
-                    {h.notes || `Changed by ${h.changedByName}`}
+                    {h.notes || `Changed by ${h.changedByName || (h as any).changedByEmail || 'Coordinator'}`}
                   </p>
                 </div>
               ))}

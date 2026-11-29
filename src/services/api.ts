@@ -134,7 +134,20 @@ const initialRequests: AssistanceRequest[] = [
     peopleCount: 45,
     affectedCount: 45,
     status: 'Submitted' as RequestStatus,
-    statusHistory: [],
+    statusHistory: [
+      {
+        id: 'h-init-req-1',
+        assistanceRequestId: 'req-1',
+        fromStatus: 'Submitted',
+        toStatus: 'Submitted',
+        newStatus: 'Submitted',
+        changedByName: 'Nimal Perera',
+        changedByEmail: 'citizen@sahaya.org',
+        changedAt: '2026-11-19T06:30:00Z',
+        timestamp: '2026-11-19T06:30:00Z',
+        notes: 'Assistance request registered via Citizen Portal.',
+      },
+    ],
     latestRecommendation: {
       id: 'ai-rec-req-1',
       assistanceRequestId: 'req-1',
@@ -167,7 +180,32 @@ const initialRequests: AssistanceRequest[] = [
     peopleCount: 5,
     affectedCount: 5,
     status: 'Approved' as RequestStatus,
-    statusHistory: [],
+    statusHistory: [
+      {
+        id: 'h-app-req-2',
+        assistanceRequestId: 'req-2',
+        fromStatus: 'Submitted',
+        toStatus: 'Approved',
+        newStatus: 'Approved',
+        changedByName: 'Chief Emergency Coordinator',
+        changedByEmail: 'coordinator@sahaya.org',
+        changedAt: '2026-11-19T07:16:00Z',
+        timestamp: '2026-11-19T07:16:00Z',
+        notes: 'Priority triage confirmed: Emergency shelter placement authorized.',
+      },
+      {
+        id: 'h-init-req-2',
+        assistanceRequestId: 'req-2',
+        fromStatus: 'Submitted',
+        toStatus: 'Submitted',
+        newStatus: 'Submitted',
+        changedByName: 'Nimali Wickramasinghe',
+        changedByEmail: 'citizen@sahaya.org',
+        changedAt: '2026-11-19T07:15:00Z',
+        timestamp: '2026-11-19T07:15:00Z',
+        notes: 'Assistance request registered via Citizen Portal.',
+      },
+    ],
     latestRecommendation: {
       id: 'ai-rec-req-2',
       assistanceRequestId: 'req-2',
@@ -200,7 +238,44 @@ const initialRequests: AssistanceRequest[] = [
     peopleCount: 30,
     affectedCount: 30,
     status: 'InProgress' as RequestStatus,
-    statusHistory: [],
+    statusHistory: [
+      {
+        id: 'h-prog-req-3',
+        assistanceRequestId: 'req-3',
+        fromStatus: 'Approved',
+        toStatus: 'InProgress',
+        newStatus: 'InProgress',
+        changedByName: 'Resource & Logistics Director',
+        changedByEmail: 'logistics@sahaya.org',
+        changedAt: '2026-11-19T08:30:00Z',
+        timestamp: '2026-11-19T08:30:00Z',
+        notes: 'Dry food ration packs dispatched from Biyagama Central Logistics Depot.',
+      },
+      {
+        id: 'h-app-req-3',
+        assistanceRequestId: 'req-3',
+        fromStatus: 'Submitted',
+        toStatus: 'Approved',
+        newStatus: 'Approved',
+        changedByName: 'Chief Emergency Coordinator',
+        changedByEmail: 'coordinator@sahaya.org',
+        changedAt: '2026-11-19T08:05:00Z',
+        timestamp: '2026-11-19T08:05:00Z',
+        notes: 'Coordinator reviewed and approved food ration requisition.',
+      },
+      {
+        id: 'h-init-req-3',
+        assistanceRequestId: 'req-3',
+        fromStatus: 'Submitted',
+        toStatus: 'Submitted',
+        newStatus: 'Submitted',
+        changedByName: 'Sunil Shantha',
+        changedByEmail: 'citizen@sahaya.org',
+        changedAt: '2026-11-19T08:00:00Z',
+        timestamp: '2026-11-19T08:00:00Z',
+        notes: 'Assistance request registered via Citizen Portal.',
+      },
+    ],
     latestRecommendation: {
       id: 'ai-rec-req-3',
       assistanceRequestId: 'req-3',
@@ -220,6 +295,40 @@ const initialRequests: AssistanceRequest[] = [
 ];
 
 const mockRequests: AssistanceRequest[] = loadStored('sahaya_requests', initialRequests);
+
+// Cross-role synchronization helper to update guest records in real time
+const syncGuestEmergencyRecordStatus = (
+  requestId: string,
+  newStatus: RequestStatus,
+  actorName: string,
+  notes?: string
+) => {
+  try {
+    const raw = localStorage.getItem('sahaya_guest_emergency_records');
+    if (!raw) return;
+    const records = JSON.parse(raw);
+    const cleanId = (requestId || '').trim().toUpperCase();
+    const match = records.find((r: any) => (r.referenceCode || '').toUpperCase() === cleanId);
+    if (match) {
+      const guestStatus: 'Submitted' | 'UnderReview' | 'Dispatched' | 'Delivered' =
+        newStatus === 'Resolved' ? 'Delivered' :
+        newStatus === 'InProgress' || newStatus === 'Assigned' ? 'Dispatched' :
+        newStatus === 'Approved' || newStatus === 'UnderReview' ? 'UnderReview' : 'Submitted';
+
+      match.status = guestStatus;
+      if (!match.timeline) match.timeline = [];
+      match.timeline.unshift({
+        status: guestStatus,
+        title: `${newStatus} - ${actorName}`,
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        notes: notes || `Request updated to ${newStatus} by ${actorName}.`
+      });
+      localStorage.setItem('sahaya_guest_emergency_records', JSON.stringify(records));
+    }
+  } catch (e) {
+    console.warn('Could not sync guest emergency record status', e);
+  }
+};
 
 const mockShelters: Shelter[] = [
   {
@@ -1050,7 +1159,109 @@ export const api = {
 
   async getRequest(id: string): Promise<AssistanceRequest> {
     const list = loadStored('sahaya_requests', mockRequests);
-    return list.find((r) => r.id === id) || list[0];
+    const cleanId = (id || '').trim();
+    if (!cleanId) return list[0];
+
+    // 1. Direct or case-insensitive search in sahaya_requests
+    const found = list.find((r) => r.id === cleanId || r.id.toLowerCase() === cleanId.toLowerCase());
+    if (found) return found;
+
+    // 2. Search in sahaya_guest_emergency_records or mock emergency records
+    try {
+      const stored = localStorage.getItem('sahaya_guest_emergency_records');
+      const guestRecords: any[] = stored ? JSON.parse(stored) : [];
+      const defaultGuests: Record<string, any> = {
+        'EMG-74892': {
+          referenceCode: 'EMG-74892',
+          contactName: 'Nihal Jayasuriya',
+          contactPhone: '+94 77 334 8812',
+          category: 'Rescue',
+          urgency: 'Critical',
+          affectedCount: 5,
+          location: 'Sedawatta Raja Maha Viharaya, Wellampitiya',
+          address: 'Near Old Ferry Road, Upper floor of temple premises',
+          latitude: 6.942,
+          longitude: 79.887,
+          description: 'River water entered ground floor at 3 AM. 5 family members trapped on upper hall.',
+          status: 'Dispatched',
+          createdAt: '2026-11-22T05:30:00Z',
+        },
+        'EMG-51204': {
+          referenceCode: 'EMG-51204',
+          contactName: 'Dilini Samarasinghe',
+          contactPhone: '+94 71 882 1109',
+          category: 'Medical',
+          urgency: 'Medium',
+          affectedCount: 3,
+          location: 'Pugoda Bridge North, Gampaha',
+          address: 'No 45, Riverside Lane, Pugoda',
+          latitude: 6.974,
+          longitude: 80.015,
+          description: 'Diabetic patient needs emergency insulin. Road inundated by 3 feet of water.',
+          status: 'UnderReview',
+          createdAt: '2026-11-22T06:00:00Z',
+        },
+        'EMG-29103': {
+          referenceCode: 'EMG-29103',
+          contactName: 'Sunil Shantha',
+          contactPhone: '+94 75 112 3344',
+          category: 'Food',
+          urgency: 'High',
+          affectedCount: 12,
+          location: 'Biyagama Community Hall',
+          address: 'Biyagama Central Safe Evacuation Zone',
+          latitude: 6.948,
+          longitude: 79.992,
+          description: 'Ration packs for 12 evacuated individuals.',
+          status: 'Delivered',
+          createdAt: '2026-11-21T14:00:00Z',
+        },
+      };
+
+      const guest =
+        guestRecords.find((g) => (g.referenceCode || '').toLowerCase() === cleanId.toLowerCase()) ||
+        defaultGuests[cleanId.toUpperCase()];
+
+      if (guest) {
+        const guestStatus =
+          guest.status === 'Delivered' ? 'Resolved' :
+          guest.status === 'Dispatched' ? 'InProgress' :
+          guest.status === 'UnderReview' ? 'UnderReview' : 'Submitted';
+
+        return {
+          id: guest.referenceCode,
+          citizenId: 'guest',
+          citizenName: guest.contactName || 'Guest Requester',
+          citizenPhone: guest.contactPhone || '',
+          title: `${guest.category} Emergency SOS (${guest.referenceCode})`,
+          description: guest.description || 'Emergency SOS assistance requested.',
+          category: guest.category === 'Rescue' ? 'RescueTransport' : (guest.category || 'Other') as any,
+          urgency: (guest.urgency === 'Critical' ? 'Critical' : guest.urgency) || 'High',
+          location: guest.location || 'Sri Lanka',
+          address: guest.address || guest.location || 'Sri Lanka',
+          latitude: Number(guest.latitude || 6.942),
+          longitude: Number(guest.longitude || 79.887),
+          peopleCount: Number(guest.affectedCount || 1),
+          affectedCount: Number(guest.affectedCount || 1),
+          status: guestStatus as RequestStatus,
+          statusHistory: (guest.timeline || []).map((t: any, idx: number) => ({
+            id: `h-guest-${idx}`,
+            assistanceRequestId: guest.referenceCode,
+            fromStatus: 'Submitted',
+            toStatus: t.status === 'Delivered' ? 'Resolved' : t.status === 'Dispatched' ? 'InProgress' : t.status,
+            newStatus: t.status === 'Delivered' ? 'Resolved' : t.status === 'Dispatched' ? 'InProgress' : t.status,
+            changedByName: 'Emergency Command Hub',
+            changedByEmail: 'coordinator@sahaya.org',
+            changedAt: guest.createdAt || new Date().toISOString(),
+            timestamp: guest.createdAt || new Date().toISOString(),
+            notes: t.notes || t.title,
+          })),
+          createdAt: guest.createdAt || new Date().toISOString(),
+        };
+      }
+    } catch {}
+
+    return list[0];
   },
 
   async createRequest(data: any): Promise<AssistanceRequest> {
@@ -1107,8 +1318,11 @@ export const api = {
           assistanceRequestId: reqId,
           fromStatus: 'Submitted',
           toStatus: 'Submitted',
+          newStatus: 'Submitted',
+          changedByName: currentCitizen.fullName || 'Affected Citizen',
           changedByEmail: currentCitizen.email || 'citizen@sahaya.org',
           changedAt: new Date().toISOString(),
+          timestamp: new Date().toISOString(),
           notes: 'Request submitted by citizen and queued for AI triage & coordinator review.',
         },
       ],
@@ -1143,21 +1357,27 @@ export const api = {
 
   async updateRequestStatus(id: string, status: RequestStatus, note?: string): Promise<AssistanceRequest> {
     const list = loadStored('sahaya_requests', mockRequests);
-    const req = list.find((r) => r.id === id);
+    const req = list.find((r) => r.id === id || r.id.toLowerCase() === (id || '').toLowerCase());
     if (req) {
       const prev = req.status;
       req.status = status;
+      const nowIso = new Date().toISOString();
+      const statusNote = note || `Status updated from ${prev} to ${status}.`;
       if (!req.statusHistory) req.statusHistory = [];
       req.statusHistory.unshift({
         id: `h-${Date.now()}`,
         assistanceRequestId: req.id,
         fromStatus: prev,
         toStatus: status,
-        changedByEmail: 'coordinator@sahaya.lk',
-        changedAt: new Date().toISOString(),
-        notes: note || `Status updated from ${prev} to ${status}.`,
+        newStatus: status,
+        changedByName: 'Emergency Coordinator',
+        changedByEmail: 'coordinator@sahaya.org',
+        changedAt: nowIso,
+        timestamp: nowIso,
+        notes: statusNote,
       });
       saveStored('sahaya_requests', list);
+      syncGuestEmergencyRecordStatus(req.id, status, 'Emergency Coordinator', statusNote);
     }
     return req || list[0];
   },
@@ -1303,21 +1523,27 @@ export const api = {
     // Link and update citizen's assistance request status to InProgress / Assigned
     if (data.assistanceRequestId) {
       const reqs = loadStored('sahaya_requests', mockRequests);
-      const req = reqs.find((r) => r.id === data.assistanceRequestId);
+      const req = reqs.find((r) => r.id === data.assistanceRequestId || r.id.toLowerCase() === (data.assistanceRequestId || '').toLowerCase());
       if (req) {
         const prev = req.status;
         req.status = 'InProgress' as RequestStatus;
+        const nowIso = new Date().toISOString();
+        const shNotes = `Evacuee (${assignedCount} person/s) allocated to ${shelter ? shelter.name : 'Safe Camp'}. Bed spaces confirmed.`;
         if (!req.statusHistory) req.statusHistory = [];
         req.statusHistory.unshift({
           id: `h-sh-${Date.now()}`,
           assistanceRequestId: req.id,
           fromStatus: prev,
           toStatus: 'InProgress',
+          newStatus: 'InProgress',
+          changedByName: 'Camp & Shelter Administrator',
           changedByEmail: 'shelteradmin@sahaya.org',
-          changedAt: new Date().toISOString(),
-          notes: `Evacuee (${assignedCount} person/s) allocated to ${shelter ? shelter.name : 'Safe Camp'}. Bed spaces confirmed.`
+          changedAt: nowIso,
+          timestamp: nowIso,
+          notes: shNotes,
         });
         saveStored('sahaya_requests', reqs);
+        syncGuestEmergencyRecordStatus(req.id, 'InProgress', 'Shelter Administrator', shNotes);
       }
     }
 
@@ -1402,24 +1628,30 @@ export const api = {
     // Link and update citizen's assistance request status to Dispatched/InProgress
     if (data.assistanceRequestId) {
       const reqs = loadStored('sahaya_requests', mockRequests);
-      const req = reqs.find((r) => r.id === data.assistanceRequestId);
+      const req = reqs.find((r) => r.id === data.assistanceRequestId || r.id.toLowerCase() === (data.assistanceRequestId || '').toLowerCase());
       if (req) {
         reqTitle = req.title || req.description?.slice(0, 50) || 'Citizen Relief Request';
         citizen = req.citizenName || 'Affected Citizen';
         destination = req.address || req.location || 'Relief Center';
         const prev = req.status;
         req.status = 'InProgress' as RequestStatus;
+        const nowIso = new Date().toISOString();
+        const resNotes = `Dispatched ${qty} ${res ? res.unit : 'units'} of ${res ? res.name : 'supplies'} from depot.`;
         if (!req.statusHistory) req.statusHistory = [];
         req.statusHistory.unshift({
           id: `h-res-${Date.now()}`,
           assistanceRequestId: req.id,
           fromStatus: prev,
           toStatus: 'InProgress',
+          newStatus: 'InProgress',
+          changedByName: 'Resource & Logistics Director',
           changedByEmail: data.allocatedByEmail || 'logistics@sahaya.org',
-          changedAt: new Date().toISOString(),
-          notes: `Dispatched ${qty} ${res ? res.unit : 'units'} of ${res ? res.name : 'supplies'} from depot.`
+          changedAt: nowIso,
+          timestamp: nowIso,
+          notes: resNotes,
         });
         saveStored('sahaya_requests', reqs);
+        syncGuestEmergencyRecordStatus(req.id, 'InProgress', 'Logistics Director', resNotes);
       }
     }
 
@@ -2060,17 +2292,23 @@ export const api = {
       } else {
         req.status = 'Rejected';
       }
+      const nowIso = new Date().toISOString();
+      const aiNotes = data.notes || `AI Triage Recommendation ${decisionLabel} by Emergency Coordinator.`;
       if (!req.statusHistory) req.statusHistory = [];
       req.statusHistory.unshift({
         id: `h-ai-${Date.now()}`,
         assistanceRequestId: req.id,
         fromStatus: 'Submitted',
         toStatus: req.status,
+        newStatus: req.status,
+        changedByName: 'Chief Emergency Coordinator',
         changedByEmail: 'coordinator@sahaya.org',
-        changedAt: new Date().toISOString(),
-        notes: data.notes || `AI Triage Recommendation ${decisionLabel}.`,
+        changedAt: nowIso,
+        timestamp: nowIso,
+        notes: aiNotes,
       });
       saveStored('sahaya_requests', reqs);
+      syncGuestEmergencyRecordStatus(req.id, req.status, 'Emergency Coordinator', aiNotes);
     }
     return { success: true };
   },
@@ -2087,12 +2325,17 @@ export const api = {
 
   async reviewRequest(id: string, data: any): Promise<any> {
     const reqs = loadStored('sahaya_requests', mockRequests);
-    const req = reqs.find((r) => r.id === id);
+    const req = reqs.find((r) => r.id === id || r.id.toLowerCase() === (id || '').toLowerCase());
     if (req) {
       const prev = req.status;
       if (data.decision === 3) req.status = 'Approved';
       else if (data.decision === 7) req.status = 'Rejected';
       else if (data.status) req.status = data.status;
+
+      const nowIso = new Date().toISOString();
+      const officerName = data.officerName || 'Chief Emergency Coordinator';
+      const officerEmail = data.officerEmail || 'coordinator@sahaya.org';
+      const reviewNote = data.notes || (req.status === 'Approved' ? 'Coordinator verified distress level and approved request for rapid response.' : `Request status updated to ${req.status}.`);
 
       if (!req.statusHistory) req.statusHistory = [];
       req.statusHistory.unshift({
@@ -2100,32 +2343,42 @@ export const api = {
         assistanceRequestId: req.id,
         fromStatus: prev,
         toStatus: req.status,
-        changedByEmail: 'coordinator@sahaya.org',
-        changedAt: new Date().toISOString(),
-        notes: data.notes || `Request status updated to ${req.status}.`,
+        newStatus: req.status,
+        changedByName: officerName,
+        changedByEmail: officerEmail,
+        changedAt: nowIso,
+        timestamp: nowIso,
+        notes: reviewNote,
       });
       saveStored('sahaya_requests', reqs);
+      syncGuestEmergencyRecordStatus(req.id, req.status, officerName, reviewNote);
     }
     return { success: true, request: req };
   },
 
   async cancelRequest(id: string, reason?: string): Promise<any> {
     const reqs = loadStored('sahaya_requests', mockRequests);
-    const req = reqs.find((r) => r.id === id);
+    const req = reqs.find((r) => r.id === id || r.id.toLowerCase() === (id || '').toLowerCase());
     if (req) {
       const prev = req.status;
       req.status = 'Cancelled';
+      const nowIso = new Date().toISOString();
+      const cancelNote = reason || 'Cancelled by requester.';
       if (!req.statusHistory) req.statusHistory = [];
       req.statusHistory.unshift({
         id: `h-can-${Date.now()}`,
         assistanceRequestId: req.id,
         fromStatus: prev,
         toStatus: 'Cancelled',
+        newStatus: 'Cancelled',
+        changedByName: 'Affected Citizen',
         changedByEmail: 'citizen@sahaya.org',
-        changedAt: new Date().toISOString(),
-        notes: reason || 'Cancelled by requester.',
+        changedAt: nowIso,
+        timestamp: nowIso,
+        notes: cancelNote,
       });
       saveStored('sahaya_requests', reqs);
+      syncGuestEmergencyRecordStatus(req.id, 'Cancelled' as any, 'Requester', cancelNote);
     }
     return { success: true };
   },
@@ -2168,21 +2421,27 @@ export const api = {
 
       if (resolvedStatus === 'Completed' && task.assistanceRequestId) {
         const reqs = loadStored('sahaya_requests', mockRequests);
-        const req = reqs.find((r) => r.id === task.assistanceRequestId);
+        const req = reqs.find((r) => r.id === task.assistanceRequestId || r.id.toLowerCase() === (task.assistanceRequestId || '').toLowerCase());
         if (req) {
           const prev = req.status;
           req.status = 'Resolved';
+          const nowIso = new Date().toISOString();
+          const taskNotes = rawNotes || `Field volunteer completed mission "${task.title}". Relief delivered.`;
           if (!req.statusHistory) req.statusHistory = [];
           req.statusHistory.unshift({
             id: `h-done-${Date.now()}`,
             assistanceRequestId: req.id,
             fromStatus: prev,
             toStatus: 'Resolved',
+            newStatus: 'Resolved',
+            changedByName: 'Field Response Volunteer',
             changedByEmail: 'volunteer@sahaya.org',
-            changedAt: new Date().toISOString(),
-            notes: rawNotes || `Field volunteer completed mission "${task.title}".`,
+            changedAt: nowIso,
+            timestamp: nowIso,
+            notes: taskNotes,
           });
           saveStored('sahaya_requests', reqs);
+          syncGuestEmergencyRecordStatus(req.id, 'Resolved', 'Field Volunteer', taskNotes);
         }
       }
     }
@@ -2218,21 +2477,27 @@ export const api = {
     // Link and update citizen's assistance request status to InProgress
     if (reqId) {
       const reqs = loadStored('sahaya_requests', mockRequests);
-      const req = reqs.find((r) => r.id === reqId);
+      const req = reqs.find((r) => r.id === reqId || r.id.toLowerCase() === (reqId || '').toLowerCase());
       if (req) {
         const prev = req.status;
         req.status = 'InProgress' as RequestStatus;
+        const nowIso = new Date().toISOString();
+        const volNotes = `Volunteer assigned to mission: "${title}". First responder unit en route.`;
         if (!req.statusHistory) req.statusHistory = [];
         req.statusHistory.unshift({
           id: `h-vol-${Date.now()}`,
           assistanceRequestId: req.id,
           fromStatus: prev,
           toStatus: 'InProgress',
+          newStatus: 'InProgress',
+          changedByName: 'Volunteer Mobilization Lead',
           changedByEmail: 'volcoord@sahaya.org',
-          changedAt: new Date().toISOString(),
-          notes: `Volunteer assigned to mission: "${title}". First responder unit en route.`
+          changedAt: nowIso,
+          timestamp: nowIso,
+          notes: volNotes,
         });
         saveStored('sahaya_requests', reqs);
+        syncGuestEmergencyRecordStatus(req.id, 'InProgress', 'Volunteer Coordinator', volNotes);
       }
     }
 
