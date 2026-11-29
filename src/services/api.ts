@@ -7,6 +7,7 @@ import {
   CoordinatorDashboardData,
   AIRecommendation,
   Resource,
+  ResourceCategory,
   ResourceAllocation,
   Shelter,
   ShelterAssignment,
@@ -117,109 +118,9 @@ const saveStored = <T>(key: string, data: T[]) => {
   } catch { }
 };
 
-const initialRequests: AssistanceRequest[] = [
-  {
-    id: 'req-1',
-    citizenId: 'cit-1',
-    citizenName: 'Kavinda Fernando',
-    citizenPhone: '+94 71 889 2211',
-    title: 'Clean Drinking Water & Rooftop Evacuation',
-    category: 'DrinkingWater' as RequestCategory,
-    urgency: 'Immediate' as RequestUrgency,
-    description: 'Drinking water contamination. 14 families stranded on upper rooftop of temple.',
-    location: 'Sedawatta, Wellampitiya',
-    address: 'Sedawatta, Wellampitiya',
-    latitude: 6.942,
-    longitude: 79.887,
-    peopleCount: 45,
-    affectedCount: 45,
-    status: 'Submitted' as RequestStatus,
-    statusHistory: [],
-    latestRecommendation: {
-      id: 'ai-rec-req-1',
-      assistanceRequestId: 'req-1',
-      suggestedCategory: 'DrinkingWater',
-      predictedCategory: 'DrinkingWater',
-      suggestedUrgency: 'Critical',
-      suggestedPriority: 'Critical',
-      confidenceScore: 0.94,
-      explanation: 'High-density stranded group (45 people) near Kelani flood surge with contaminated water supply.',
-      suggestedResources: ['Clean Water Purification Packs (5L)', 'Inflatable Life Rafts & Life Jackets'],
-      reviewStatus: 'Pending',
-      status: 'Pending',
-      createdAt: '2026-11-19T06:31:00Z',
-    },
-    createdAt: '2026-11-19T06:30:00Z',
-  },
-  {
-    id: 'req-2',
-    citizenId: 'cit-2',
-    citizenName: 'Nimali Wickramasinghe',
-    citizenPhone: '+94 77 452 9901',
-    title: 'Emergency Shelter Placement - Family Displaced',
-    category: 'EmergencyShelter' as RequestCategory,
-    urgency: 'Critical' as RequestUrgency,
-    description: 'Ground floor flooded to 4 feet. Family of 5 including 2 elders needs immediate safe camp placement.',
-    location: 'Biyagama Rd, Kelaniya',
-    address: 'Biyagama Rd, Kelaniya',
-    latitude: 6.954,
-    longitude: 79.918,
-    peopleCount: 5,
-    affectedCount: 5,
-    status: 'Approved' as RequestStatus,
-    statusHistory: [],
-    latestRecommendation: {
-      id: 'ai-rec-req-2',
-      assistanceRequestId: 'req-2',
-      suggestedCategory: 'EmergencyShelter',
-      predictedCategory: 'EmergencyShelter',
-      suggestedUrgency: 'Critical',
-      suggestedPriority: 'Critical',
-      confidenceScore: 0.91,
-      explanation: 'Vulnerable elderly individuals displaced by rising floodwaters; immediate shelter bed allocation advised.',
-      suggestedResources: ['Emergency Shelter Placement', 'Dry Bedding'],
-      reviewStatus: 'Accepted',
-      status: 'Accepted',
-      createdAt: '2026-11-19T07:16:00Z',
-    },
-    createdAt: '2026-11-19T07:15:00Z',
-  },
-  {
-    id: 'req-3',
-    citizenId: 'cit-3',
-    citizenName: 'Sunil Shantha',
-    citizenPhone: '+94 75 112 3344',
-    title: 'Dry Rations for Elderly Care Hall',
-    category: 'Food' as RequestCategory,
-    urgency: 'High' as RequestUrgency,
-    description: 'Dry rations needed for elderly care home evacuated to community hall.',
-    location: 'Biyagama Central',
-    address: 'Biyagama Central',
-    latitude: 6.948,
-    longitude: 79.992,
-    peopleCount: 30,
-    affectedCount: 30,
-    status: 'InProgress' as RequestStatus,
-    statusHistory: [],
-    latestRecommendation: {
-      id: 'ai-rec-req-3',
-      assistanceRequestId: 'req-3',
-      suggestedCategory: 'Food',
-      predictedCategory: 'Food',
-      suggestedUrgency: 'High',
-      suggestedPriority: 'High',
-      confidenceScore: 0.88,
-      explanation: '30 elderly evacuees require sustained dry food rations.',
-      suggestedResources: ['Emergency High-Energy Biscuit Rations'],
-      reviewStatus: 'Accepted',
-      status: 'Accepted',
-      createdAt: '2026-11-19T08:01:00Z',
-    },
-    createdAt: '2026-11-19T08:00:00Z',
-  },
-];
+const initialRequests: AssistanceRequest[] = [];
 
-const mockRequests: AssistanceRequest[] = loadStored('sahaya_requests', initialRequests);
+const mockRequests: AssistanceRequest[] = [];
 
 const mockShelters: Shelter[] = [
   {
@@ -857,12 +758,42 @@ const saveStoredUsers = (users: UserSummary[]) => {
 };
 
 export const api = {
-  // Auth
+  // Auth - Live Cloud Database via Gateway with Offline Fallback
   async login(email: string, password: string): Promise<AuthResponse> {
     const lowEmail = (email || '').toLowerCase().trim();
     const cleanPass = (password || '').trim();
 
-    // Valid demo credentials for testing
+    try {
+      const res = await fetch('/api/v1/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: lowEmail, password: cleanPass })
+      });
+
+      if (res.ok) {
+        const json = await res.json();
+        const data = json.data || json;
+        return {
+          token: data.token,
+          userId: data.userId || data.id,
+          email: data.email,
+          fullName: data.fullName,
+          role: data.role,
+          expiresIn: 86400,
+        };
+      } else {
+        const errJson = await res.json().catch(() => ({}));
+        const msg = errJson.errorMessage || errJson.message;
+        if (msg) throw new Error(msg);
+      }
+    } catch (err: any) {
+      if (err.message && !err.message.includes('fetch')) {
+        throw err;
+      }
+      // If server unreachable, proceed to local demo accounts
+    }
+
+    // Valid demo credentials for offline testing
     const demoCredentials: Record<string, { pass: string; role: UserRole; name: string }> = {
       'admin@sahaya.org': { pass: 'Admin@123', role: 'Admin', name: 'Operational System Administrator' },
       'admin@sahaya.lk': { pass: 'Admin@123', role: 'Admin', name: 'National Command Admin' },
@@ -881,10 +812,7 @@ export const api = {
     const allUsers = getStoredUsers();
     const existing = allUsers.find((u) => u.email.toLowerCase() === lowEmail);
     if (existing) {
-      // In simulated mock, if a password was provided, verify it isn't completely empty
-      if (!cleanPass) {
-        throw new Error('Please enter a valid password.');
-      }
+      if (!cleanPass) throw new Error('Please enter a valid password.');
       return {
         token: 'mock-jwt-token-active-session',
         userId: existing.id,
@@ -911,12 +839,11 @@ export const api = {
       };
     }
 
-    // 3. Reject any unregistered or fake accounts
     throw new Error('No registered account found with this email. Please check your credentials or create an account first.');
   },
 
   async register(data: any): Promise<AuthResponse> {
-    const roleNum = Number(data.role);
+    const roleNum = Number(data.role) || 1;
     let resolvedRole: UserRole = 'Citizen';
     if (roleNum === 2) resolvedRole = 'Coordinator';
     else if (roleNum === 3) resolvedRole = 'Volunteer';
@@ -927,6 +854,44 @@ export const api = {
     else if (roleNum === 8) resolvedRole = 'ShelterAdmin';
     else if (roleNum === 9) resolvedRole = 'VolunteerCoordinator';
     else if (roleNum === 10) resolvedRole = 'PartnerOfficer';
+
+    // 1. Attempt live registration into Neon Cloud Database via Gateway
+    try {
+      const res = await fetch('/api/v1/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: data.email,
+          password: data.password || 'Password123!',
+          fullName: data.fullName,
+          phoneNumber: data.phoneNumber || '',
+          role: roleNum
+        })
+      });
+
+      if (res.ok) {
+        const json = await res.json();
+        const resData = json.data || json;
+        return {
+          token: resData.token,
+          userId: resData.userId || resData.id,
+          email: resData.email,
+          fullName: resData.fullName,
+          role: resData.role,
+          expiresIn: 86400,
+        };
+      } else {
+        const errJson = await res.json().catch(() => ({}));
+        if (errJson.errorMessage) {
+          throw new Error(errJson.errorMessage);
+        }
+      }
+    } catch (err: any) {
+      if (err.message && !err.message.includes('fetch')) {
+        throw err;
+      }
+      // Fallback to local storage if offline
+    }
 
     // Official staff roles require Administrator verification
     const isPublicRole = resolvedRole === 'Citizen' || resolvedRole === 'Donor';
@@ -941,7 +906,6 @@ export const api = {
       createdAt: new Date().toISOString(),
     };
 
-    // Save to persisted stored users
     const allUsers = getStoredUsers();
     allUsers.unshift(newUser);
     saveStoredUsers(allUsers);
@@ -1212,15 +1176,142 @@ export const api = {
 
   // Shelters
   async getShelters(_activeOnly?: boolean): Promise<Shelter[]> {
+    try {
+      const url = _activeOnly ? '/api/v1/shelters?activeOnly=true' : '/api/v1/shelters';
+      const res = await fetch(url);
+      if (res.ok) {
+        const json = await res.json();
+        const items = json.data || json;
+        if (Array.isArray(items) && items.length > 0) {
+          const mapped: Shelter[] = items.map((dto: any) => {
+            const cap = Number(dto.totalCapacity || dto.capacity || 100);
+            const statusVal = dto.status === 1 || dto.status === 'Full' ? 'Full' 
+              : dto.status === 2 || dto.status === 'Closed' || dto.status === 'Inactive' ? 'Inactive' 
+              : 'Active';
+            return {
+              id: String(dto.id),
+              name: dto.name || 'Emergency Safe Haven',
+              address: dto.address || '',
+              latitude: Number(dto.latitude) || 6.9271,
+              longitude: Number(dto.longitude) || 79.8612,
+              totalCapacity: cap,
+              capacity: cap,
+              currentOccupancy: Number(dto.currentOccupancy) || 0,
+              availableCapacity: dto.availableCapacity !== undefined ? Number(dto.availableCapacity) : Math.max(0, cap - (Number(dto.currentOccupancy) || 0)),
+              facilities: Array.isArray(dto.facilities) && dto.facilities.length > 0 ? dto.facilities : ['Clean Water', 'Sanitation', 'First Aid'],
+              accessibilityInfo: dto.accessibilityInfo || 'Ramp and ground floor access available',
+              contactPhone: dto.contactPhone || '+94 11 234 5678',
+              contactPerson: dto.contactPerson || 'Camp Administrator',
+              status: statusVal,
+              createdAt: dto.createdAtUtc || dto.createdAt || new Date().toISOString(),
+              waterStockLiters: dto.waterStockLiters !== undefined ? Number(dto.waterStockLiters) : 2500,
+              foodRationBoxes: dto.foodRationBoxes !== undefined ? Number(dto.foodRationBoxes) : 350,
+              medicalKitPacks: dto.medicalKitPacks !== undefined ? Number(dto.medicalKitPacks) : 20,
+              lastStockAuditAt: dto.lastStockAuditAtUtc || dto.lastStockAuditAt || new Date().toISOString(),
+            };
+          });
+          saveStored('sahaya_shelters', mapped);
+          return mapped;
+        }
+      }
+    } catch {
+      // Fallback to local stored data
+    }
     return loadStored('sahaya_shelters', mockShelters);
   },
 
   async getShelter(id: string): Promise<Shelter> {
+    try {
+      const res = await fetch(`/api/v1/shelters/${id}`);
+      if (res.ok) {
+        const json = await res.json();
+        const dto = json.data || json;
+        if (dto && dto.id) {
+          const cap = Number(dto.totalCapacity || dto.capacity || 100);
+          return {
+            id: String(dto.id),
+            name: dto.name,
+            address: dto.address,
+            latitude: Number(dto.latitude),
+            longitude: Number(dto.longitude),
+            totalCapacity: cap,
+            capacity: cap,
+            currentOccupancy: Number(dto.currentOccupancy) || 0,
+            availableCapacity: dto.availableCapacity !== undefined ? Number(dto.availableCapacity) : Math.max(0, cap - (Number(dto.currentOccupancy) || 0)),
+            facilities: Array.isArray(dto.facilities) ? dto.facilities : ['Clean Water', 'Sanitation'],
+            accessibilityInfo: dto.accessibilityInfo || '',
+            contactPhone: dto.contactPhone || '',
+            contactPerson: dto.contactPerson || '',
+            status: dto.status === 1 || dto.status === 'Full' ? 'Full' : 'Active',
+            createdAt: dto.createdAtUtc || new Date().toISOString(),
+            waterStockLiters: Number(dto.waterStockLiters) || 0,
+            foodRationBoxes: Number(dto.foodRationBoxes) || 0,
+            medicalKitPacks: Number(dto.medicalKitPacks) || 0,
+            lastStockAuditAt: dto.lastStockAuditAtUtc || new Date().toISOString(),
+          };
+        }
+      }
+    } catch {
+      // Fallback
+    }
     const list = loadStored('sahaya_shelters', mockShelters);
     return list.find((s) => s.id === id) || list[0];
   },
 
   async createShelter(data: any): Promise<Shelter> {
+    try {
+      const cap = Number(data.capacity || data.totalCapacity || 50);
+      const res = await fetch('/api/v1/shelters', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: data.name,
+          address: data.address,
+          district: data.district || 'Colombo',
+          latitude: Number(data.latitude) || 6.9271,
+          longitude: Number(data.longitude) || 79.8612,
+          totalCapacity: cap,
+          contactPerson: data.contactPerson || 'Camp Coordinator',
+          contactPhone: data.contactPhone || '+94 77 123 4567',
+          facilities: Array.isArray(data.facilities) ? data.facilities : ['Clean Water', 'Sanitation'],
+          accessibilityInfo: data.accessibilityInfo || 'Ground-level ramp available',
+          isWheelchairAccessible: data.isWheelchairAccessible !== false,
+        }),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const created = json.data || json;
+        if (created && created.id) {
+          const s: Shelter = {
+            id: String(created.id),
+            name: created.name,
+            address: created.address,
+            latitude: Number(created.latitude),
+            longitude: Number(created.longitude),
+            totalCapacity: cap,
+            capacity: cap,
+            currentOccupancy: 0,
+            availableCapacity: cap,
+            facilities: created.facilities || [],
+            accessibilityInfo: created.accessibilityInfo || '',
+            contactPhone: created.contactPhone || '',
+            contactPerson: created.contactPerson || '',
+            status: 'Active',
+            createdAt: created.createdAtUtc || new Date().toISOString(),
+            waterStockLiters: Number(created.waterStockLiters) || Math.max(cap * 4, 400),
+            foodRationBoxes: Number(created.foodRationBoxes) || Math.max(cap * 2, 200),
+            medicalKitPacks: Number(created.medicalKitPacks) || 15,
+            lastStockAuditAt: new Date().toISOString(),
+          };
+          const list = loadStored('sahaya_shelters', mockShelters);
+          list.unshift(s);
+          saveStored('sahaya_shelters', list);
+          return s;
+        }
+      }
+    } catch {
+      // Fallback
+    }
     const list = loadStored('sahaya_shelters', mockShelters);
     const cap = Number(data.capacity || data.totalCapacity || 50);
     const s: Shelter = {
@@ -1243,6 +1334,28 @@ export const api = {
   },
 
   async updateShelter(id: string, data: any): Promise<Shelter> {
+    try {
+      const res = await fetch(`/api/v1/shelters/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const updated = json.data || json;
+        if (updated && updated.id) {
+          const list = loadStored('sahaya_shelters', mockShelters);
+          const idx = list.findIndex((item) => item.id === id);
+          if (idx !== -1) {
+            list[idx] = { ...list[idx], ...data };
+            saveStored('sahaya_shelters', list);
+            return list[idx];
+          }
+        }
+      }
+    } catch {
+      // Fallback
+    }
     const list = loadStored('sahaya_shelters', mockShelters);
     const s = list.find((item) => item.id === id);
     if (s) {
@@ -1259,6 +1372,26 @@ export const api = {
     foodBoxes: number,
     _notes?: string
   ): Promise<{ from: Shelter; to: Shelter }> {
+    try {
+      const res = await fetch(`/api/v1/shelters/${fromShelterId}/transfer-supplies`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sourceShelterId: fromShelterId,
+          targetShelterId: toShelterId,
+          waterLiters,
+          foodBoxes,
+          medicalPacks: 0,
+          notes: _notes || 'Inter-camp surplus redistribution',
+        }),
+      });
+      if (res.ok) {
+        // Refresh local cache with latest data
+        await this.getShelters();
+      }
+    } catch {
+      // Fallback
+    }
     const list = loadStored('sahaya_shelters', mockShelters);
     const source = list.find((s) => s.id === fromShelterId);
     const target = list.find((s) => s.id === toShelterId);
@@ -1279,9 +1412,25 @@ export const api = {
   },
 
   async assignShelter(data: any): Promise<ShelterAssignment> {
+    const assignedCount = Number(data.numberOfPeople || 1);
+    try {
+      const res = await fetch(`/api/v1/shelters/${data.shelterId}/assign-evacuees`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assistanceRequestId: data.assistanceRequestId,
+          headOfFamilyName: data.citizenName || 'Evacuee Family',
+          numberOfPeople: assignedCount,
+        }),
+      });
+      if (res.ok) {
+        await this.getShelters();
+      }
+    } catch {
+      // Fallback
+    }
     const shelters = loadStored('sahaya_shelters', mockShelters);
     const shelter = shelters.find((s) => s.id === data.shelterId);
-    const assignedCount = Number(data.numberOfPeople || 1);
 
     if (shelter) {
       shelter.currentOccupancy = (shelter.currentOccupancy || 0) + assignedCount;
@@ -1326,15 +1475,158 @@ export const api = {
 
   // Resources
   async getResources(): Promise<Resource[]> {
+    const catMap: Record<number | string, ResourceCategory> = {
+      0: 'Food',
+      'Food': 'Food',
+      1: 'DrinkingWater',
+      'DrinkingWater': 'DrinkingWater',
+      2: 'MedicalSupplies',
+      'MedicalSupplies': 'MedicalSupplies',
+      3: 'ShelterSupplies',
+      'ShelterSupplies': 'ShelterSupplies',
+      4: 'LogisticsEquipment',
+      'LogisticsEquipment': 'LogisticsEquipment',
+      5: 'Sanitation',
+      'Sanitation': 'Sanitation',
+      6: 'LogisticsEquipment',
+      'RescueEquipment': 'LogisticsEquipment',
+      7: 'LogisticsEquipment',
+      'PowerAndEnergy': 'LogisticsEquipment',
+    };
+
+    try {
+      const res = await fetch('/api/v1/resources/inventory');
+      if (res.ok) {
+        const json = await res.json();
+        const items = json.data || json;
+        if (Array.isArray(items) && items.length > 0) {
+          const mapped: Resource[] = items.map((dto: any) => {
+            const tot = Number(dto.totalQuantity) || 0;
+            const avail = Number(dto.availableQuantity) || 0;
+            const alloc = Number(dto.allocatedQuantity) || 0;
+            const low = Number(dto.lowStockThreshold) || 20;
+            return {
+              id: String(dto.id),
+              name: dto.name || 'Emergency Relief Item',
+              category: catMap[dto.category] || 'Food',
+              unit: dto.unit || 'Units',
+              totalQuantity: tot,
+              quantity: tot,
+              availableQuantity: avail,
+              allocatedQuantity: alloc,
+              dispatchedQuantity: alloc,
+              lowStockThreshold: low,
+              storageLocation: dto.warehouseLocation || 'Central Logistics Depot - Colombo',
+              warehouseLocation: dto.warehouseLocation || 'Central Logistics Depot - Colombo',
+              expiryDate: dto.expiryDate || undefined,
+              isActive: dto.status !== 2,
+              isLowStock: dto.isLowStock !== undefined ? Boolean(dto.isLowStock) : avail <= low,
+              createdAt: dto.lastReplenishedAtUtc || new Date().toISOString(),
+            };
+          });
+          saveStored('sahaya_resources', mapped);
+          return mapped;
+        }
+      }
+    } catch {
+      // Fallback
+    }
     return loadStored('sahaya_resources', mockResources);
   },
 
   async getResource(id: string): Promise<Resource> {
+    try {
+      const res = await fetch(`/api/v1/resources/${id}`);
+      if (res.ok) {
+        const json = await res.json();
+        const dto = json.data || json;
+        if (dto && dto.id) {
+          const tot = Number(dto.totalQuantity) || 0;
+          const avail = Number(dto.availableQuantity) || 0;
+          return {
+            id: String(dto.id),
+            name: dto.name,
+            category: dto.category || 'Food',
+            unit: dto.unit || 'Units',
+            totalQuantity: tot,
+            quantity: tot,
+            availableQuantity: avail,
+            allocatedQuantity: Number(dto.allocatedQuantity) || 0,
+            dispatchedQuantity: Number(dto.allocatedQuantity) || 0,
+            lowStockThreshold: Number(dto.lowStockThreshold) || 20,
+            storageLocation: dto.warehouseLocation || 'Central Logistics Depot - Colombo',
+            warehouseLocation: dto.warehouseLocation || 'Central Logistics Depot - Colombo',
+            isActive: true,
+            isLowStock: Boolean(dto.isLowStock),
+            createdAt: dto.lastReplenishedAtUtc || new Date().toISOString(),
+          };
+        }
+      }
+    } catch {
+      // Fallback
+    }
     const list = loadStored('sahaya_resources', mockResources);
     return list.find((r) => r.id === id) || list[0];
   },
 
   async createResource(data: any): Promise<Resource> {
+    const catNameToIndex: Record<string, number> = {
+      'Food': 0,
+      'DrinkingWater': 1,
+      'MedicalSupplies': 2,
+      'ShelterSupplies': 3,
+      'LogisticsEquipment': 4,
+      'Sanitation': 5,
+      'RescueEquipment': 6,
+      'PowerAndEnergy': 7,
+    };
+
+    try {
+      const payload = {
+        name: data.name,
+        category: typeof data.category === 'number' ? data.category : (catNameToIndex[data.category] ?? 0),
+        totalQuantity: Number(data.totalQuantity || data.quantity || 100),
+        lowStockThreshold: Number(data.lowStockThreshold || 20),
+        unit: data.unit || 'Units',
+        warehouseLocation: data.storageLocation || data.warehouseLocation || 'Central Logistics Depot - Colombo',
+      };
+
+      const res = await fetch('/api/v1/resources', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      if (res.ok) {
+        const json = await res.json();
+        const created = json.data || json;
+        if (created && created.id) {
+          const r: Resource = {
+            id: String(created.id),
+            name: created.name,
+            category: data.category || 'Food',
+            unit: created.unit || 'Units',
+            totalQuantity: Number(created.totalQuantity) || payload.totalQuantity,
+            availableQuantity: Number(created.availableQuantity) || payload.totalQuantity,
+            allocatedQuantity: 0,
+            dispatchedQuantity: 0,
+            lowStockThreshold: Number(created.lowStockThreshold) || payload.lowStockThreshold,
+            storageLocation: created.warehouseLocation || payload.warehouseLocation,
+            warehouseLocation: created.warehouseLocation || payload.warehouseLocation,
+            isActive: true,
+            isLowStock: false,
+            createdAt: new Date().toISOString(),
+          };
+          const list = loadStored('sahaya_resources', mockResources);
+          list.unshift(r);
+          saveStored('sahaya_resources', list);
+          return r;
+        }
+      }
+    } catch {
+      // Fallback
+    }
+
     const catMap: Record<number, string> = {
       0: 'Food',
       1: 'DrinkingWater',
@@ -1376,9 +1668,32 @@ export const api = {
   },
 
   async allocateResource(data: any): Promise<ResourceAllocation> {
+    const qty = Number(data.quantityAllocated || data.quantity || 0);
+    try {
+      const res = await fetch('/api/v1/resources/allocate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          resourceItemId: data.resourceId,
+          assistanceRequestId: data.assistanceRequestId && data.assistanceRequestId.startsWith('req-') ? null : data.assistanceRequestId,
+          targetShelterId: data.targetShelterId || null,
+          allocatedQuantity: qty,
+          priorityLevel: Number(data.priorityLevel) || 2,
+          destinationLocation: data.destinationLocation || 'Field Relief Area',
+          dispatchNotes: data.notes || `Dispatched directly to citizen assistance request ${data.assistanceRequestId}`,
+        }),
+      });
+
+      if (res.ok) {
+        // Refresh live resources stock
+        await this.getResources();
+      }
+    } catch {
+      // Fallback
+    }
+
     const resList = loadStored('sahaya_resources', mockResources);
     const res = resList.find((r) => r.id === data.resourceId);
-    const qty = Number(data.quantityAllocated || data.quantity || 0);
     if (res) {
       res.availableQuantity = Math.max(0, res.availableQuantity - qty);
       res.allocatedQuantity = (res.allocatedQuantity || 0) + qty;
@@ -1871,52 +2186,96 @@ export const api = {
     return [];
   },
 
-  // User Management
+  // User Management - Live Neon PostgreSQL
   async getUsers(role?: string, search?: string): Promise<UserSummary[]> {
-    let result = getStoredUsers();
-    if (role && role !== 'All') {
-      result = result.filter((u) => u.role === role);
+    try {
+      let url = '/api/v1/admin/users';
+      const params = new URLSearchParams();
+      if (role && role !== 'All') params.append('role', role);
+      if (search) params.append('search', search);
+      if (params.toString()) url += '?' + params.toString();
+
+      const res = await fetch(url);
+      if (res.ok) {
+        const json = await res.json();
+        const items = json.data || json;
+        if (Array.isArray(items)) {
+          return items.map((u: any) => ({
+            id: String(u.id),
+            email: u.email,
+            fullName: u.fullName,
+            role: u.role,
+            isActive: u.isActive !== undefined ? u.isActive : true,
+            createdAt: u.createdAtUtc || u.createdAt || new Date().toISOString()
+          }));
+        }
+      }
+    } catch (e) {
+      console.error('Error fetching live users:', e);
     }
-    if (search) {
-      const q = search.toLowerCase();
-      result = result.filter((u) => u.fullName.toLowerCase().includes(q) || u.email.toLowerCase().includes(q));
-    }
-    return result;
+    return [];
   },
 
   async getUserById(id: string): Promise<UserSummary> {
-    const allUsers = getStoredUsers();
-    return allUsers.find((u) => u.id === id) || allUsers[0];
+    try {
+      const users = await this.getUsers();
+      const found = users.find((u) => u.id === id);
+      if (found) return found;
+    } catch { }
+    return {
+      id,
+      email: 'user@sahaya.org',
+      fullName: 'Sahaya User',
+      role: 'Citizen',
+      isActive: true,
+      createdAt: new Date().toISOString()
+    };
   },
 
   async updateUserRole(id: string, data: { newRole: number | UserRole; justification: string }): Promise<void> {
-    const roles: UserRole[] = [
-      'Citizen',
-      'Coordinator',
-      'Volunteer',
-      'Donor',
-      'Admin',
-      'CaseManager',
-      'LogisticsManager',
-      'ShelterAdmin',
-      'VolunteerCoordinator',
-      'PartnerOfficer',
-    ];
-    const allUsers = getStoredUsers();
-    const u = allUsers.find((item) => item.id === id);
-    if (u) {
-      u.role = typeof data.newRole === 'string' ? (data.newRole as UserRole) : roles[data.newRole] || 'Citizen';
-      saveStoredUsers(allUsers);
+    const roleMap: Record<string, number> = {
+      'Citizen': 1, 'Coordinator': 2, 'Volunteer': 3, 'Donor': 4, 'Admin': 5,
+      'CaseManager': 6, 'LogisticsManager': 7, 'ShelterAdmin': 8, 'VolunteerCoordinator': 9, 'PartnerOfficer': 10
+    };
+    const roleNum = typeof data.newRole === 'number' ? data.newRole : roleMap[String(data.newRole)] || 1;
+    await fetch('/api/v1/admin/users/' + id + '/role', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: roleNum, justification: data.justification || 'Role adjustment' })
+    });
+  },
+
+  async createOfficialUser(data: { fullName: string; email: string; role: string; password?: string; phoneNumber?: string }): Promise<any> {
+    const roleMap: Record<string, number> = {
+      'Citizen': 1, 'Coordinator': 2, 'Volunteer': 3, 'Donor': 4, 'Admin': 5,
+      'CaseManager': 6, 'LogisticsManager': 7, 'ShelterAdmin': 8, 'VolunteerCoordinator': 9, 'PartnerOfficer': 10
+    };
+    const roleNum = roleMap[data.role] || 5;
+    const res = await fetch('/api/v1/admin/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: data.fullName,
+        email: data.email,
+        role: roleNum,
+        password: data.password || 'Admin@123',
+        phoneNumber: data.phoneNumber || '0112345678'
+      })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.message || 'Failed to create official account.');
     }
+    const json = await res.json();
+    return json.data || json;
   },
 
   async toggleUserStatus(id: string, data: { isActive: boolean; justification: string }): Promise<void> {
-    const allUsers = getStoredUsers();
-    const u = allUsers.find((item) => item.id === id);
-    if (u) {
-      u.isActive = data.isActive;
-      saveStoredUsers(allUsers);
-    }
+    await fetch('/api/v1/admin/users/' + id + '/status', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ isActive: data.isActive, justification: data.justification || 'Status update' })
+    });
   },
 
   // AI Chat Assistant
@@ -2263,3 +2622,12 @@ export const api = {
     return { success: true, task: newTask };
   },
 };
+
+
+
+
+
+
+
+
+
