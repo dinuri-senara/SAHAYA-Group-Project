@@ -683,46 +683,119 @@ const initialDefaultUsers: UserSummary[] = [
 ];
 
 const initialDefaultNotifications: NotificationItem[] = [
+  // 1. National Broadcasts (Visible to All Roles)
   {
     id: 'notif-1',
     title: 'Emergency Flood Alert - Kelani River Levee',
-    message: 'Water levels exceeded Minor Flood threshold (7.2ft). Evacuation protocols active in Kolonnawa zone.',
+    message: 'Water levels exceeded Minor Flood threshold (7.2ft). Evacuation protocols active in Kolonnawa sector.',
     type: 'EmergencyAlert',
     isRead: false,
     createdAt: new Date().toISOString(),
   },
+  // 2. Citizen-Specific Alerts
   {
-    id: 'notif-2',
-    title: 'Safe Shelter Capacity Alert - Ratnapura',
-    message: 'Ratnapura Central Vidyalaya shelter reached 85% capacity. Diverting incoming evacuees to Ferguson High School.',
+    id: 'notif-cit-1',
+    targetRoles: ['Citizen'],
+    title: 'Aid Request #102 Status: Approved',
+    message: 'Your emergency ration and potable water petition has been validated by District Coordinator. Dispatch in transit.',
+    type: 'Success',
+    isRead: false,
+    createdAt: new Date(Date.now() - 1000 * 60 * 10).toISOString(),
+  },
+  {
+    id: 'notif-cit-2',
+    targetRoles: ['Citizen'],
+    title: 'Safe Evacuation Notice - High Elevation Zone',
+    message: 'Temporary relief shelter opened at Kelaniya Vidyalaya (Capacity 450). Free hot meals and emergency medical triage available.',
+    type: 'Info',
+    isRead: false,
+    createdAt: new Date(Date.now() - 1000 * 60 * 35).toISOString(),
+  },
+  // 3. Coordinator-Specific Alerts (AI High Risk & Triage)
+  {
+    id: 'notif-coord-1',
+    targetRoles: ['Coordinator'],
+    title: 'Critical AI High-Risk Alert - Sedawatta SOS',
+    message: 'AI Decision Engine flagged 8 trapped individuals with infant at Sedawatta. Priority elevated to Critical with 0.94 confidence.',
+    type: 'EmergencyAlert',
+    isRead: false,
+    createdAt: new Date(Date.now() - 1000 * 60 * 5).toISOString(),
+  },
+  {
+    id: 'notif-coord-2',
+    targetRoles: ['Coordinator'],
+    title: 'Duplicate SOS Clusters Merged by AI',
+    message: 'AI Spatial Engine detected 3 duplicate requests for Wellampitiya levee breach and consolidated them into Cluster #CL-409.',
+    type: 'Info',
+    isRead: false,
+    createdAt: new Date(Date.now() - 1000 * 60 * 25).toISOString(),
+  },
+  // 4. Logistics Manager & Shelter Admin Alerts
+  {
+    id: 'notif-log-1',
+    targetRoles: ['LogisticsManager', 'ShelterAdmin'],
+    title: 'Inventory Depletion Alert: Drinking Water Low',
+    message: 'Drinking water bottle supply in Colombo Regional Depot dropped below 20% critical threshold. Urgent restock requisition required.',
     type: 'Warning',
     isRead: false,
     createdAt: new Date(Date.now() - 1000 * 60 * 15).toISOString(),
   },
   {
-    id: 'notif-3',
-    title: 'New Aid Request Assigned',
-    message: 'Sedawatta Temple critical aid request assigned to Kelaniya rapid response squad.',
-    type: 'Info',
+    id: 'notif-log-2',
+    targetRoles: ['LogisticsManager', 'ShelterAdmin'],
+    title: 'Shelter Capacity Threshold Exceeded (88%)',
+    message: 'Ratnapura Central Vidyalaya shelter reached 88% capacity. Automated diversion recommended to Ferguson High School.',
+    type: 'Warning',
     isRead: false,
-    createdAt: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
+    createdAt: new Date(Date.now() - 1000 * 60 * 50).toISOString(),
+  },
+  // 5. Volunteer & Volunteer Coordinator Alerts
+  {
+    id: 'notif-vol-1',
+    targetRoles: ['Volunteer', 'VolunteerCoordinator'],
+    title: 'New Field Mission Assigned: Kaduwela Corridor',
+    message: 'Rapid response aquatic rescue squad mobilization assigned to Kaduwela Low-lying Road. Check mission roster for coordinates.',
+    type: 'EmergencyAlert',
+    isRead: false,
+    createdAt: new Date(Date.now() - 1000 * 60 * 8).toISOString(),
   },
   {
-    id: 'notif-4',
-    title: 'Relief Supplies Dispatched',
-    message: '1,500 clean drinking water cans and dry rations dispatched from Matara Regional Depot.',
+    id: 'notif-vol-2',
+    targetRoles: ['Volunteer', 'VolunteerCoordinator'],
+    title: 'Relief Supplies Batch Ready for Dispatch',
+    message: '1,500 family food packs packed at Matara Depot ready for distribution escort teams.',
     type: 'Success',
     isRead: false,
-    createdAt: new Date(Date.now() - 1000 * 60 * 120).toISOString(),
+    createdAt: new Date(Date.now() - 1000 * 60 * 80).toISOString(),
+  },
+  // 6. Donor Alerts
+  {
+    id: 'notif-don-1',
+    targetRoles: ['Donor'],
+    title: 'Emergency Donation Impact Report Available',
+    message: 'Your emergency contribution was deployed to supply 350 emergency family survival kits in the Kelani surge zone.',
+    type: 'Success',
+    isRead: false,
+    createdAt: new Date(Date.now() - 1000 * 60 * 60).toISOString(),
+  },
+  // 7. Case Manager Alerts
+  {
+    id: 'notif-cm-1',
+    targetRoles: ['CaseManager'],
+    title: 'Citizen Assistance Lifecycle Audit Pending',
+    message: '12 resolved distress cases await final humanitarian coordinator verification and audit closure in Case Registry.',
+    type: 'Info',
+    isRead: false,
+    createdAt: new Date(Date.now() - 1000 * 60 * 40).toISOString(),
   },
 ];
 
 const getStoredNotifications = (): NotificationItem[] => {
   try {
-    const stored = localStorage.getItem('sahaya_notifications_v1');
+    const stored = localStorage.getItem('sahaya_notifications_v2');
     if (stored) {
       const parsed = JSON.parse(stored);
-      if (Array.isArray(parsed)) {
+      if (Array.isArray(parsed) && parsed.length > 0) {
         return parsed;
       }
     }
@@ -732,7 +805,7 @@ const getStoredNotifications = (): NotificationItem[] => {
 
 const saveStoredNotifications = (notifications: NotificationItem[]) => {
   try {
-    localStorage.setItem('sahaya_notifications_v1', JSON.stringify(notifications));
+    localStorage.setItem('sahaya_notifications_v2', JSON.stringify(notifications));
   } catch { }
 };
 
@@ -1987,6 +2060,7 @@ export const api = {
     if (pending.length > 0 && !list.some((n) => n.id === 'notif-pending-accounts')) {
       list.unshift({
         id: 'notif-pending-accounts',
+        targetRoles: ['Admin'],
         title: `${pending.length} Staff Account Approval Pending`,
         message: `New official accounts (${pending.map((p) => `${p.fullName} - ${p.role}`).slice(0, 2).join(', ')}${pending.length > 2 ? '...' : ''}) awaiting administrator review in User Management.`,
         type: 'EmergencyAlert',
