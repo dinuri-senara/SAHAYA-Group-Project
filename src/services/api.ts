@@ -114,7 +114,20 @@ const loadStored = <T>(key: string, fallback: T[]): T[] => {
 const saveStored = <T>(key: string, data: T[]) => {
   try {
     localStorage.setItem(key, JSON.stringify(data));
-  } catch { }
+  } catch (err) {
+    try {
+      // If saving sahaya_requests exceeded quota, strip heavy images on older requests to guarantee save
+      if (key === 'sahaya_requests' && Array.isArray(data)) {
+        const leanData = data.map((item: any, idx: number) => {
+          if (idx > 1 && item.evidenceImages && item.evidenceImages.length > 0) {
+            return { ...item, evidenceImages: [] };
+          }
+          return item;
+        });
+        localStorage.setItem(key, JSON.stringify(leanData));
+      }
+    } catch { }
+  }
 };
 
 const initialRequests: AssistanceRequest[] = [
@@ -1041,8 +1054,39 @@ export const api = {
   },
 
   async getRequest(id: string): Promise<AssistanceRequest> {
+    // 1. Check in-memory list first (freshest data from current active session)
+    const memFound = mockRequests.find((r) => r.id === id);
+    if (memFound) return memFound;
+
+    // 2. Check localStorage stored requests
     const list = loadStored('sahaya_requests', mockRequests);
-    return list.find((r) => r.id === id) || list[0];
+    const found = list.find((r) => r.id === id);
+    if (found) return found;
+
+    // 3. Relaxed search by clean ID or partial match
+    if (id) {
+      const cleanTarget = String(id).trim().toLowerCase();
+      const relaxed = list.find(
+        (r) => r.id.toLowerCase() === cleanTarget ||
+               r.id.replace('req-', '').toLowerCase() === cleanTarget.replace('req-', '')
+      );
+      if (relaxed) return relaxed;
+    }
+
+    // 4. Try fetching live from backend API if reachable
+    try {
+      const token = localStorage.getItem('sahaya_token');
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch(`/api/v1/requests/${id}`, { headers });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.id) return json;
+      }
+    } catch { }
+
+    if (!id && list.length > 0) return list[0];
+    throw new Error(`Assistance request #${id} not found.`);
   },
 
   async createRequest(data: any): Promise<AssistanceRequest> {
@@ -1074,12 +1118,18 @@ export const api = {
       if (saved) currentCitizen = JSON.parse(saved);
     } catch { }
 
+    const citizenId = data.citizenId || currentCitizen.id || mockUser.id;
+    const citizenName = data.citizenName || currentCitizen.fullName || mockUser.fullName;
+    const citizenPhone = data.contactPhone || currentCitizen.phoneNumber || mockUser.phoneNumber;
+    const citizenEmail = data.citizenEmail || currentCitizen.email || undefined;
+
     const reqId = `req-${Date.now()}`;
     const newReq: AssistanceRequest = {
       id: reqId,
-      citizenId: currentCitizen.id || mockUser.id,
-      citizenName: currentCitizen.fullName || mockUser.fullName,
-      citizenPhone: data.contactPhone || currentCitizen.phoneNumber || mockUser.phoneNumber,
+      citizenId,
+      citizenName,
+      citizenPhone,
+      citizenEmail,
       title: data.title || `${resolvedCat} Assistance Request`,
       description: data.description || '',
       category: resolvedCat,
@@ -1092,6 +1142,7 @@ export const api = {
       affectedCount: Number(data.affectedCount || data.peopleCount || 1),
       specialNeeds: data.specialNeeds,
       crisisEventId: data.crisisEventId,
+      evidenceImages: data.evidenceImages || [],
       status: 'Submitted',
       statusHistory: [
         {
@@ -1099,7 +1150,8 @@ export const api = {
           assistanceRequestId: reqId,
           fromStatus: 'Submitted',
           toStatus: 'Submitted',
-          changedByEmail: currentCitizen.email || 'citizen@sahaya.org',
+          changedByName: citizenName,
+          changedByEmail: citizenEmail || 'citizen@sahaya.org',
           changedAt: new Date().toISOString(),
           notes: 'Request submitted by citizen and queued for AI triage & coordinator review.',
         },
@@ -1125,6 +1177,40 @@ export const api = {
       },
       createdAt: new Date().toISOString(),
     };
+
+    // Try posting to backend API if reachable
+    try {
+      const token = localStorage.getItem('sahaya_token');
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch('/api/v1/requests', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          title: newReq.title,
+          description: newReq.description,
+          categoryId: typeof data.category === 'number' ? data.category : 1,
+          urgencyId: typeof data.urgency === 'number' ? data.urgency : 2,
+          affectedCount: newReq.affectedCount,
+          address: newReq.address,
+          latitude: newReq.latitude,
+          longitude: newReq.longitude,
+          contactPhone: citizenPhone,
+          specialNeeds: newReq.specialNeeds,
+          evidenceImages: data.evidenceImages,
+          crisisEventId: data.crisisEventId,
+        }),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.id) newReq.id = json.id;
+        if (json?.evidenceImages && json.evidenceImages.length > 0) {
+          newReq.evidenceImages = json.evidenceImages;
+        }
+      }
+    } catch {
+      // Offline fallback
+    }
 
     const list = loadStored('sahaya_requests', mockRequests);
     list.unshift(newReq);
@@ -1173,8 +1259,115 @@ export const api = {
     ];
   },
 
-  async getMyRequests(): Promise<AssistanceRequest[]> {
-    return loadStored('sahaya_requests', mockRequests);
+  async getMyRequests(currentUser?: User | null): Promise<AssistanceRequest[]> {
+    let authUser: any = currentUser;
+    if (!authUser) {
+      try {
+        const saved = localStorage.getItem('sahaya_user');
+        if (saved) authUser = JSON.parse(saved);
+      } catch {}
+    }
+
+    // Try backend API first
+    try {
+      const token = localStorage.getItem('sahaya_token');
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch('/api/v1/citizen/requests', { headers });
+      if (res.ok) {
+        const json = await res.json();
+        const data = json.data || json;
+        if (Array.isArray(data) && data.length > 0) {
+          return data.map((dto: any) => ({
+            id: dto.id || dto.referenceCode,
+            citizenId: dto.citizenId || authUser?.id || '',
+            citizenName: dto.citizenName || authUser?.fullName || 'Citizen',
+            citizenPhone: dto.citizenPhone || authUser?.phoneNumber,
+            title: dto.title || `${dto.categoryName || 'Emergency'} Request (${dto.referenceCode || ''})`,
+            description: dto.description || '',
+            category: dto.categoryName || 'Other',
+            urgency: dto.urgencyName || 'Medium',
+            address: dto.address || dto.location || 'Reported Location',
+            location: dto.address || dto.location || 'Reported Location',
+            latitude: Number(dto.latitude || 6.9271),
+            longitude: Number(dto.longitude || 79.8612),
+            affectedCount: Number(dto.affectedCount || 1),
+            peopleCount: Number(dto.affectedCount || 1),
+            specialNeeds: dto.specialNeeds,
+            status: dto.status || 'Submitted',
+            createdAt: dto.createdAtUtc || dto.createdAt || new Date().toISOString(),
+            statusHistory: dto.statusTimeline?.map((st: any) => ({
+              id: st.id || String(Date.now()),
+              assistanceRequestId: dto.id,
+              fromStatus: st.status,
+              toStatus: st.status,
+              changedByName: st.updatedByName || 'Operations Team',
+              changedAt: st.timestampUtc,
+              notes: st.notes || st.title,
+            })) || [],
+            citizenFeedback: dto.feedbackRating ? {
+              rating: dto.feedbackRating,
+              tags: dto.feedbackTags || [],
+              comments: dto.feedbackComments || '',
+            } : undefined,
+          }));
+        }
+      }
+    } catch {
+      // Offline fallback
+    }
+
+    // Filter stored requests to ONLY requests belonging to this authenticated user
+    const list = loadStored('sahaya_requests', mockRequests);
+    if (!authUser) return [];
+
+    return list.filter((r) => {
+      // 1. Direct citizenId match (unique user account ID)
+      if (authUser.id && r.citizenId && (String(r.citizenId).trim().toLowerCase() === String(authUser.id).trim().toLowerCase())) {
+        return true;
+      }
+      // 2. Unique email match
+      if (authUser.email) {
+        const emailLower = authUser.email.trim().toLowerCase();
+        if ((r as any).citizenEmail && (r as any).citizenEmail.trim().toLowerCase() === emailLower) {
+          return true;
+        }
+        if (r.statusHistory && r.statusHistory.some((h: any) => h.changedByEmail?.trim().toLowerCase() === emailLower)) {
+          return true;
+        }
+      }
+      return false;
+    });
+  },
+
+  async submitRequestFeedback(
+    id: string,
+    feedback: { rating: number; tags: string[]; comments: string }
+  ): Promise<{ success: boolean; message: string }> {
+    try {
+      const token = localStorage.getItem('sahaya_token');
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      await fetch(`/api/v1/requests/${id}/feedback`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          rating: feedback.rating,
+          tags: feedback.tags,
+          comments: feedback.comments,
+        }),
+      });
+    } catch {
+      // Offline fallback
+    }
+
+    const list = loadStored('sahaya_requests', mockRequests);
+    const req = list.find((r) => r.id === id);
+    if (req) {
+      (req as any).citizenFeedback = feedback;
+      saveStored('sahaya_requests', list);
+    }
+    return { success: true, message: 'Feedback recorded successfully.' };
   },
 
   // Coordinator Dashboard
@@ -1412,6 +1605,26 @@ export const api = {
           notes: `Dispatched ${qty} ${res ? res.unit : 'units'} of ${res ? res.name : 'supplies'} from depot.`
         });
         saveStored('sahaya_requests', reqs);
+
+        // Automatically register a field delivery task for volunteers
+        const tasks = loadStored('sahaya_volunteer_tasks', mockVolunteerTasks);
+        const existingTask = tasks.find(t => t.assistanceRequestId === req.id);
+        if (!existingTask) {
+          tasks.unshift({
+            id: `task-${Date.now()}`,
+            volunteerId: '',
+            volunteerProfileId: '',
+            assistanceRequestId: req.id,
+            requestTitle: reqTitle,
+            title: `Field Delivery: ${reqTitle}`,
+            description: `Deliver ${qty} ${res ? res.unit : 'units'} of ${res ? res.name : 'relief supplies'} to ${citizen} at ${destination}.`,
+            priority: req.urgency || 'High',
+            status: 'Assigned',
+            assignedAt: new Date().toISOString(),
+            notes: `Dispatched from depot. Ready for volunteer delivery.`
+          });
+          saveStored('sahaya_volunteer_tasks', tasks);
+        }
       }
     }
 
@@ -1527,17 +1740,18 @@ export const api = {
 
   // Volunteers
   async getVolunteers(): Promise<VolunteerProfile[]> {
-    return mockVolunteers;
+    return loadStored('sahaya_volunteers', mockVolunteers);
   },
 
-  async getVolunteerProfile(_id: string): Promise<VolunteerProfile> {
-    return (await this.getVolunteers())[0];
+  async getVolunteerProfile(id: string): Promise<VolunteerProfile> {
+    const list = loadStored('sahaya_volunteers', mockVolunteers);
+    return list.find(v => v.id === id) || list[0];
   },
 
   async updateVolunteerAvailability(_isAvailable: boolean): Promise<void> { },
 
   async getVolunteerTasks(): Promise<VolunteerTask[]> {
-    return mockVolunteerTasks;
+    return loadStored('sahaya_volunteer_tasks', mockVolunteerTasks);
   },
 
   async updateTaskStatus(_id: string, _status: string): Promise<void> { },
@@ -2128,12 +2342,44 @@ export const api = {
   },
 
   async getMyVolunteerTasks(): Promise<VolunteerTask[]> {
-    return loadStored('sahaya_volunteer_tasks', mockVolunteerTasks);
+    const tasks = loadStored('sahaya_volunteer_tasks', mockVolunteerTasks);
+    // Tasks assigned to or accepted by this volunteer
+    return tasks.filter((t: VolunteerTask) => Boolean(t.volunteerId || t.volunteerProfileId) && t.status !== 'Declined');
   },
 
   async getAvailableVolunteerTasks(): Promise<VolunteerTask[]> {
     const tasks = loadStored('sahaya_volunteer_tasks', mockVolunteerTasks);
-    return tasks.filter((t: VolunteerTask) => t.status === 'Assigned');
+    const reqs = loadStored('sahaya_requests', mockRequests);
+
+    // Auto-discover active InProgress, Assigned, or Approved requests needing volunteer dispatch
+    const activeReqs = reqs.filter(r => r.status === 'InProgress' || r.status === 'Assigned' || r.status === 'Approved');
+    let hasChanges = false;
+
+    for (const r of activeReqs) {
+      const taskExists = tasks.some(t => t.assistanceRequestId === r.id);
+      if (!taskExists) {
+        tasks.push({
+          id: `task-${r.id}`,
+          volunteerId: '',
+          volunteerProfileId: '',
+          assistanceRequestId: r.id,
+          requestTitle: r.title || `${r.category} Emergency Aid`,
+          title: `Field Delivery: ${r.title || `${r.category} Relief`}`,
+          description: `Deliver relief items and emergency support to ${r.citizenName || 'Citizen'} at ${r.address || r.location || 'Reported Location'}. Affected: ${r.affectedCount || 1} person(s).`,
+          priority: r.urgency || 'High',
+          status: 'Assigned',
+          assignedAt: r.createdAt || new Date().toISOString(),
+          notes: `Aid dispatched via Logistics/Operations. Ready for volunteer delivery.`
+        });
+        hasChanges = true;
+      }
+    }
+
+    if (hasChanges) {
+      saveStored('sahaya_volunteer_tasks', tasks);
+    }
+
+    return tasks.filter((t: VolunteerTask) => (!t.volunteerId && !t.volunteerProfileId) && t.status === 'Assigned');
   },
 
   async updateVolunteerTaskStatus(taskId: string, statusOrPayload: any, notes?: string): Promise<any> {
@@ -2144,37 +2390,80 @@ export const api = {
     const rawNotes =
       typeof statusOrPayload === 'object' && statusOrPayload !== null ? statusOrPayload.notes : notes;
 
-    const statusMap: Record<number, VolunteerTask['status']> = {
-      1: 'Accepted',
-      2: 'InProgress',
-      3: 'Completed',
-      4: 'Declined',
+    const statusMap: Record<number | string, VolunteerTask['status']> = {
+      1: 'Assigned',
+      2: 'Accepted',
+      3: 'InProgress',
+      4: 'Completed',
+      5: 'Declined',
+      'Assigned': 'Assigned',
+      'Accepted': 'Accepted',
+      'InProgress': 'InProgress',
+      'Completed': 'Completed',
+      'Declined': 'Declined',
     };
     const resolvedStatus: VolunteerTask['status'] =
-      typeof rawStatus === 'number' ? statusMap[rawStatus] || 'InProgress' : rawStatus || 'InProgress';
+      typeof rawStatus === 'number'
+        ? statusMap[rawStatus] || 'InProgress'
+        : statusMap[String(rawStatus)] || 'InProgress';
 
     if (task) {
       task.status = resolvedStatus;
       if (rawNotes) task.notes = rawNotes;
+      if (resolvedStatus === 'Completed') {
+        task.completedAt = new Date().toISOString();
+      }
       saveStored('sahaya_volunteer_tasks', tasks);
 
-      if (resolvedStatus === 'Completed' && task.assistanceRequestId) {
+      if (task.assistanceRequestId) {
         const reqs = loadStored('sahaya_requests', mockRequests);
         const req = reqs.find((r) => r.id === task.assistanceRequestId);
         if (req) {
-          const prev = req.status;
-          req.status = 'Resolved';
           if (!req.statusHistory) req.statusHistory = [];
-          req.statusHistory.unshift({
-            id: `h-done-${Date.now()}`,
-            assistanceRequestId: req.id,
-            fromStatus: prev,
-            toStatus: 'Resolved',
-            changedByEmail: 'volunteer@sahaya.org',
-            changedAt: new Date().toISOString(),
-            notes: rawNotes || `Field volunteer completed mission "${task.title}".`,
-          });
-          saveStored('sahaya_requests', reqs);
+
+          if (resolvedStatus === 'Accepted') {
+            (req as any).volunteerTaskStatus = 'Accepted';
+            req.statusHistory.unshift({
+              id: `h-accept-${Date.now()}`,
+              assistanceRequestId: req.id,
+              fromStatus: req.status,
+              toStatus: req.status,
+              changedByEmail: 'volunteer@sahaya.org',
+              changedByName: task.volunteerName || 'Field Volunteer',
+              changedAt: new Date().toISOString(),
+              notes: rawNotes || `Field Volunteer (${task.volunteerName || 'Responder'}) accepted mission "${task.title}". Preparing aid for dispatch.`
+            });
+            saveStored('sahaya_requests', reqs);
+          } else if (resolvedStatus === 'InProgress') {
+            (req as any).volunteerTaskStatus = 'InProgress';
+            req.status = 'InProgress' as RequestStatus;
+            req.statusHistory.unshift({
+              id: `h-enroute-${Date.now()}`,
+              assistanceRequestId: req.id,
+              fromStatus: req.status,
+              toStatus: 'InProgress',
+              changedByEmail: 'volunteer@sahaya.org',
+              changedByName: task.volunteerName || 'Field Volunteer',
+              changedAt: new Date().toISOString(),
+              notes: rawNotes || `Field Volunteer (${task.volunteerName || 'Responder'}) departed and is actively en route to citizen location.`
+            });
+            saveStored('sahaya_requests', reqs);
+          } else if (resolvedStatus === 'Completed') {
+            const prev = req.status;
+            req.status = 'Resolved';
+            (req as any).volunteerTaskStatus = 'Completed';
+            req.statusHistory.unshift({
+              id: `h-done-${Date.now()}`,
+              assistanceRequestId: req.id,
+              fromStatus: prev,
+              toStatus: 'Resolved',
+              changedByEmail: 'volunteer@sahaya.org',
+              changedByName: task.volunteerName || 'Field Volunteer',
+              changedAt: new Date().toISOString(),
+              notes: rawNotes || `Mission completed successfully on site. Relief delivered to citizen by "${task.volunteerName || 'Volunteer'}".`
+            });
+            saveStored('sahaya_requests', reqs);
+          }
         }
       }
     }
@@ -2182,7 +2471,34 @@ export const api = {
   },
 
   async acceptVolunteerTask(taskId: string): Promise<any> {
-    return this.updateVolunteerTaskStatus(taskId, 'Accepted');
+    const tasks = loadStored('sahaya_volunteer_tasks', mockVolunteerTasks);
+    const task = tasks.find(t => t.id === taskId);
+    if (task) {
+      task.status = 'Accepted';
+      task.volunteerName = task.volunteerName || 'Field Responder';
+      saveStored('sahaya_volunteer_tasks', tasks);
+
+      if (task.assistanceRequestId) {
+        const reqs = loadStored('sahaya_requests', mockRequests);
+        const req = reqs.find((r) => r.id === task.assistanceRequestId);
+        if (req) {
+          (req as any).volunteerTaskStatus = 'Accepted';
+          if (!req.statusHistory) req.statusHistory = [];
+          req.statusHistory.unshift({
+            id: `h-accept-${Date.now()}`,
+            assistanceRequestId: req.id,
+            fromStatus: req.status,
+            toStatus: req.status,
+            changedByEmail: 'volunteer@sahaya.org',
+            changedByName: task.volunteerName || 'Field Volunteer',
+            changedAt: new Date().toISOString(),
+            notes: `Field Volunteer (${task.volunteerName || 'Field Volunteer'}) accepted mission "${task.title}". Preparing aid for dispatch.`
+          });
+          saveStored('sahaya_requests', reqs);
+        }
+      }
+    }
+    return { success: true };
   },
 
   async assignVolunteerTask(dataOrTaskId: any, volunteerId?: string): Promise<any> {
@@ -2192,37 +2508,72 @@ export const api = {
     const title = isPayloadObj ? dataOrTaskId.title : 'Field Relief Mission';
     const description = isPayloadObj ? dataOrTaskId.description : 'Field assistance and evacuation support';
 
+    const volList = loadStored('sahaya_volunteers', mockVolunteers);
+    const assignedVol = volList.find((v: VolunteerProfile) => v.id === vId);
+    const volName = assignedVol ? assignedVol.fullName : 'Field Responder';
+
+    if (assignedVol) {
+      assignedVol.availabilityStatus = 'Busy';
+      assignedVol.isAvailable = false;
+      saveStored('sahaya_volunteers', volList);
+      const memVol = mockVolunteers.find((v: VolunteerProfile) => v.id === vId);
+      if (memVol) {
+        memVol.availabilityStatus = 'Busy';
+        memVol.isAvailable = false;
+      }
+    }
+
     const tasks = loadStored('sahaya_volunteer_tasks', mockVolunteerTasks);
-    const newTask: VolunteerTask = {
-      id: `task-${Date.now()}`,
-      volunteerId: vId,
-      volunteerProfileId: vId,
-      assistanceRequestId: reqId,
-      title: title,
-      description: description,
-      priority: 'High',
-      status: 'Assigned',
-      assignedAt: new Date().toISOString()
-    };
-    tasks.unshift(newTask);
+    const existingIndex = reqId ? tasks.findIndex(t => t.assistanceRequestId === reqId) : -1;
+    let newTask: VolunteerTask;
+
+    if (existingIndex !== -1) {
+      tasks[existingIndex].volunteerId = vId;
+      tasks[existingIndex].volunteerProfileId = vId;
+      tasks[existingIndex].volunteerName = volName;
+      tasks[existingIndex].status = 'Assigned';
+      if (title) tasks[existingIndex].title = title;
+      if (description) tasks[existingIndex].description = description;
+      newTask = tasks[existingIndex];
+    } else {
+      newTask = {
+        id: `task-${Date.now()}`,
+        volunteerId: vId,
+        volunteerProfileId: vId,
+        volunteerName: volName,
+        assistanceRequestId: reqId,
+        title: title,
+        description: description,
+        priority: 'High',
+        status: 'Assigned',
+        assignedAt: new Date().toISOString()
+      };
+      tasks.unshift(newTask);
+    }
     saveStored('sahaya_volunteer_tasks', tasks);
 
-    // Link and update citizen's assistance request status to InProgress
+    // Link and update citizen's assistance request status to InProgress / Dispatched
     if (reqId) {
       const reqs = loadStored('sahaya_requests', mockRequests);
       const req = reqs.find((r) => r.id === reqId);
       if (req) {
         const prev = req.status;
         req.status = 'InProgress' as RequestStatus;
+        (req as any).isVolunteerAssigned = true;
+        (req as any).assignedVolunteerId = vId;
+        (req as any).assignedVolunteerName = volName;
+        (req as any).assignedTaskId = newTask.id;
+
         if (!req.statusHistory) req.statusHistory = [];
         req.statusHistory.unshift({
-          id: `h-vol-${Date.now()}`,
+          id: `h-assign-${Date.now()}`,
           assistanceRequestId: req.id,
           fromStatus: prev,
           toStatus: 'InProgress',
           changedByEmail: 'volcoord@sahaya.org',
+          changedByName: 'Volunteer Coordinator',
           changedAt: new Date().toISOString(),
-          notes: `Volunteer assigned to mission: "${title}". First responder unit en route.`
+          notes: `Volunteer Coordinator assigned volunteer "${volName}" to mission: "${title}". Awaiting volunteer acceptance.`
         });
         saveStored('sahaya_requests', reqs);
       }
