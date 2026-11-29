@@ -69,6 +69,7 @@ export const RequestDetailPage: React.FC = () => {
       await api.reviewRequest(id, {
         decision, // 3 = Approved, 7 = Rejected
         notes: notes || (decision === 3 ? 'Approved by coordinator' : 'Rejected by coordinator'),
+        officerName: user?.fullName || 'Chief Emergency Coordinator',
       });
       await loadRequest();
     } catch (err: any) {
@@ -85,22 +86,9 @@ export const RequestDetailPage: React.FC = () => {
       await api.reviewAIRecommendation(request.latestRecommendation.id, {
         reviewStatus: 1, // 1 = Accepted in api.ts
         notes: 'Coordinator accepted AI priority and category assessment',
+        reviewingOfficerName: user?.fullName || 'Chief Emergency Coordinator',
       });
-      const officerName = user?.fullName || 'Operational Officer';
-      const nowIso = new Date().toISOString();
-      setRequest(prev => {
-        if (!prev) return prev;
-        const updatedRec = prev.latestRecommendation ? {
-          ...prev.latestRecommendation,
-          reviewStatus: 'Accepted' as const,
-          reviewingOfficerName: officerName,
-          reviewedAt: nowIso,
-        } : undefined;
-        return {
-          ...prev,
-          latestRecommendation: updatedRec,
-        };
-      });
+      await loadRequest();
     } catch (err: any) {
       alert(err.message || 'Failed to accept recommendation.');
     } finally {
@@ -120,8 +108,7 @@ export const RequestDetailPage: React.FC = () => {
       overridePriority === 4 ? 'Critical' :
       overridePriority === 3 ? 'High' :
       overridePriority === 2 ? 'Medium' : 'Low';
-    const officerName = user?.fullName || 'Operational Officer';
-    const nowIso = new Date().toISOString();
+    const officerName = user?.fullName || 'Chief Emergency Coordinator';
 
     setActionLoading(true);
     try {
@@ -131,36 +118,10 @@ export const RequestDetailPage: React.FC = () => {
         overriddenPriority: overridePriority,
         overrideReason: overrideReason.trim(),
         notes: `Coordinator adjusted priority to ${targetPriority} based on ground report`,
+        reviewingOfficerName: officerName,
       });
 
-      setRequest(prev => {
-        if (!prev) return prev;
-        const updatedRec = prev.latestRecommendation ? {
-          ...prev.latestRecommendation,
-          reviewStatus: 'Overridden' as const,
-          overrideReason: overrideReason.trim(),
-          reviewingOfficerName: officerName,
-          officerDecision: `Overridden to ${targetPriority}`,
-          reviewedAt: nowIso,
-        } : undefined;
-
-        const newHistoryItem: RequestStatusHistory = {
-          id: `hist-override-${Date.now()}`,
-          previousStatus: prev.status,
-          newStatus: prev.status,
-          changedByName: officerName,
-          notes: `AI Recommendation Overridden: Priority adjusted from ${prev.latestRecommendation?.suggestedPriority} to ${targetPriority}. Reason: "${overrideReason.trim()}"`,
-          timestamp: nowIso,
-        };
-
-        return {
-          ...prev,
-          urgency: targetPriority,
-          latestRecommendation: updatedRec,
-          statusHistory: [newHistoryItem, ...(prev.statusHistory || [])],
-        };
-      });
-
+      await loadRequest();
       setShowOverrideModal(false);
       setOverrideReason('');
     } catch (err: any) {
@@ -655,13 +616,13 @@ export const RequestDetailPage: React.FC = () => {
                 <div key={h.id} className="relative pl-7 text-xs space-y-1">
                   <span className="absolute left-1.5 top-1.5 w-3 h-3 rounded-full bg-blue-600 dark:bg-blue-600 border-2 border-white ring-2 ring-slate-100" />
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-900">{h.newStatus}</span>
+                    <span className="font-bold text-slate-900">{h.newStatus || h.toStatus || 'Status Update'}</span>
                     <span className="text-[10px] text-slate-400">
                       {new Date(h.timestamp || (h as any).changedAt || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </span>
                   </div>
                   <p className="text-slate-500 text-[11px] leading-relaxed">
-                    {h.notes || `Changed by ${h.changedByName}`}
+                    {h.notes || `Changed by ${h.changedByName || (h as any).changedByEmail || 'Coordinator'}`}
                   </p>
                 </div>
               ))}

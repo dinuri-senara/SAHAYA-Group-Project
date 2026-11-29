@@ -1054,16 +1054,12 @@ export const api = {
   },
 
   async getRequest(id: string): Promise<AssistanceRequest> {
-    // 1. Check in-memory list first (freshest data from current active session)
-    const memFound = mockRequests.find((r) => r.id === id);
-    if (memFound) return memFound;
-
-    // 2. Check localStorage stored requests
+    // 1. Check localStorage stored requests first (contains latest persisted updates & status changes)
     const list = loadStored('sahaya_requests', mockRequests);
     const found = list.find((r) => r.id === id);
     if (found) return found;
 
-    // 3. Relaxed search by clean ID or partial match
+    // 2. Relaxed search by clean ID or partial match in stored requests
     if (id) {
       const cleanTarget = String(id).trim().toLowerCase();
       const relaxed = list.find(
@@ -1072,6 +1068,10 @@ export const api = {
       );
       if (relaxed) return relaxed;
     }
+
+    // 3. Fallback to in-memory list
+    const memFound = mockRequests.find((r) => r.id === id);
+    if (memFound) return memFound;
 
     // 4. Try fetching live from backend API if reachable
     try {
@@ -1225,17 +1225,26 @@ export const api = {
     if (req) {
       const prev = req.status;
       req.status = status;
+      const nowIso = new Date().toISOString();
       if (!req.statusHistory) req.statusHistory = [];
       req.statusHistory.unshift({
         id: `h-${Date.now()}`,
         assistanceRequestId: req.id,
         fromStatus: prev,
         toStatus: status,
+        previousStatus: prev,
+        newStatus: status,
+        changedByName: 'Coordinator Officer',
         changedByEmail: 'coordinator@sahaya.lk',
-        changedAt: new Date().toISOString(),
+        changedAt: nowIso,
+        timestamp: nowIso,
         notes: note || `Status updated from ${prev} to ${status}.`,
       });
       saveStored('sahaya_requests', list);
+      const memReq = mockRequests.find((r) => r.id === req.id);
+      if (memReq) {
+        Object.assign(memReq, JSON.parse(JSON.stringify(req)));
+      }
     }
     return req || list[0];
   },
@@ -2257,10 +2266,26 @@ export const api = {
           : data.overrideReason || data.reviewStatus === 3 && data.overriddenPriority
             ? 'Overridden'
             : 'Rejected';
+      const nowIso = new Date().toISOString();
+      const officerName = data.reviewingOfficerName || 'Coordinator Officer';
       req.latestRecommendation.reviewStatus = decisionLabel;
       req.latestRecommendation.status = decisionLabel;
+      req.latestRecommendation.reviewingOfficerName = officerName;
+      req.latestRecommendation.reviewedAt = nowIso;
       if (data.overrideReason) req.latestRecommendation.overrideReason = data.overrideReason;
       if (data.notes) req.latestRecommendation.officerDecision = data.notes;
+      if (data.overriddenPriority) {
+        const priorityMap: Record<number, RequestUrgency> = {
+          1: 'Low',
+          2: 'Medium',
+          3: 'High',
+          4: 'Critical',
+        };
+        const newUrg = priorityMap[data.overriddenPriority] || req.urgency;
+        req.urgency = newUrg;
+        req.latestRecommendation.suggestedPriority = newUrg;
+      }
+      const prevStatus = req.status;
       if (decisionLabel === 'Accepted' || decisionLabel === 'Overridden') {
         req.status = 'Approved';
       } else {
@@ -2270,13 +2295,21 @@ export const api = {
       req.statusHistory.unshift({
         id: `h-ai-${Date.now()}`,
         assistanceRequestId: req.id,
-        fromStatus: 'Submitted',
+        fromStatus: prevStatus,
         toStatus: req.status,
+        previousStatus: prevStatus,
+        newStatus: req.status,
+        changedByName: officerName,
         changedByEmail: 'coordinator@sahaya.org',
-        changedAt: new Date().toISOString(),
+        changedAt: nowIso,
+        timestamp: nowIso,
         notes: data.notes || `AI Triage Recommendation ${decisionLabel}.`,
       });
       saveStored('sahaya_requests', reqs);
+      const memReq = mockRequests.find((r) => r.id === req.id);
+      if (memReq) {
+        Object.assign(memReq, JSON.parse(JSON.stringify(req)));
+      }
     }
     return { success: true };
   },
@@ -2296,9 +2329,18 @@ export const api = {
     const req = reqs.find((r) => r.id === id);
     if (req) {
       const prev = req.status;
+      const nowIso = new Date().toISOString();
+      const officerName = data.officerName || data.reviewingOfficerName || 'Coordinator Officer';
       if (data.decision === 3) req.status = 'Approved';
       else if (data.decision === 7) req.status = 'Rejected';
       else if (data.status) req.status = data.status;
+
+      if (data.decision === 3 && req.latestRecommendation && req.latestRecommendation.reviewStatus === 'Pending') {
+        req.latestRecommendation.reviewStatus = 'Accepted';
+        req.latestRecommendation.status = 'Accepted';
+        req.latestRecommendation.reviewingOfficerName = officerName;
+        req.latestRecommendation.reviewedAt = nowIso;
+      }
 
       if (!req.statusHistory) req.statusHistory = [];
       req.statusHistory.unshift({
@@ -2306,11 +2348,19 @@ export const api = {
         assistanceRequestId: req.id,
         fromStatus: prev,
         toStatus: req.status,
+        previousStatus: prev,
+        newStatus: req.status,
+        changedByName: officerName,
         changedByEmail: 'coordinator@sahaya.org',
-        changedAt: new Date().toISOString(),
+        changedAt: nowIso,
+        timestamp: nowIso,
         notes: data.notes || `Request status updated to ${req.status}.`,
       });
       saveStored('sahaya_requests', reqs);
+      const memReq = mockRequests.find((r) => r.id === req.id);
+      if (memReq) {
+        Object.assign(memReq, JSON.parse(JSON.stringify(req)));
+      }
     }
     return { success: true, request: req };
   },
@@ -2320,6 +2370,7 @@ export const api = {
     const req = reqs.find((r) => r.id === id);
     if (req) {
       const prev = req.status;
+      const nowIso = new Date().toISOString();
       req.status = 'Cancelled';
       if (!req.statusHistory) req.statusHistory = [];
       req.statusHistory.unshift({
@@ -2327,11 +2378,19 @@ export const api = {
         assistanceRequestId: req.id,
         fromStatus: prev,
         toStatus: 'Cancelled',
+        previousStatus: prev,
+        newStatus: 'Cancelled',
+        changedByName: 'Citizen',
         changedByEmail: 'citizen@sahaya.org',
-        changedAt: new Date().toISOString(),
+        changedAt: nowIso,
+        timestamp: nowIso,
         notes: reason || 'Cancelled by requester.',
       });
       saveStored('sahaya_requests', reqs);
+      const memReq = mockRequests.find((r) => r.id === req.id);
+      if (memReq) {
+        Object.assign(memReq, JSON.parse(JSON.stringify(req)));
+      }
     }
     return { success: true };
   },
