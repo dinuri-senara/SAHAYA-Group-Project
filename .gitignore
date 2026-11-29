@@ -5,12 +5,16 @@ dist/
 .env
 .hintrc
 
-
-# .NET / Backend Build Artifacts
-**/bin/
-**/obj/
+# .NET and Visual Studio Build Artifacts
+**/[Bb]in/
+**/[Oo]bj/
+*.dll
+*.pdb
+*.cache
 *.user
 *.suo
+*.userosscache
+*.sln.docstates
 .vs/
-
+*.Development.json
 .neon
