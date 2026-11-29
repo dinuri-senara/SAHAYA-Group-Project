@@ -242,7 +242,7 @@ export const RequestDetailPage: React.FC = () => {
           </div>
           <div className="p-3 rounded-xl bg-white border border-slate-200">
             <span className="text-[10px] font-bold text-slate-400 uppercase">Contact Phone</span>
-            <p className="font-extrabold text-sm text-slate-900 mt-0.5">{request.contactPhone || 'Provided in account'}</p>
+            <p className="font-extrabold text-sm text-slate-900 mt-0.5">{request.contactPhone || request.citizenPhone || 'Not provided'}</p>
           </div>
           <div className="p-3 rounded-xl bg-white border border-slate-200 sm:col-span-2">
             <span className="text-[10px] font-bold text-slate-400 uppercase">Special Needs / Vulnerabilities</span>

@@ -1057,7 +1057,12 @@ export const api = {
     // 1. Check localStorage stored requests first (contains latest persisted updates & status changes)
     const list = loadStored('sahaya_requests', mockRequests);
     const found = list.find((r) => r.id === id);
-    if (found) return found;
+    if (found) {
+      if (!found.contactPhone && (found as any).citizenPhone) {
+        found.contactPhone = (found as any).citizenPhone;
+      }
+      return found;
+    }
 
     // 2. Relaxed search by clean ID or partial match in stored requests
     if (id) {
@@ -1066,12 +1071,22 @@ export const api = {
         (r) => r.id.toLowerCase() === cleanTarget ||
                r.id.replace('req-', '').toLowerCase() === cleanTarget.replace('req-', '')
       );
-      if (relaxed) return relaxed;
+      if (relaxed) {
+        if (!relaxed.contactPhone && (relaxed as any).citizenPhone) {
+          relaxed.contactPhone = (relaxed as any).citizenPhone;
+        }
+        return relaxed;
+      }
     }
 
     // 3. Fallback to in-memory list
     const memFound = mockRequests.find((r) => r.id === id);
-    if (memFound) return memFound;
+    if (memFound) {
+      if (!memFound.contactPhone && (memFound as any).citizenPhone) {
+        memFound.contactPhone = (memFound as any).citizenPhone;
+      }
+      return memFound;
+    }
 
     // 4. Try fetching live from backend API if reachable
     try {
@@ -1120,7 +1135,7 @@ export const api = {
 
     const citizenId = data.citizenId || currentCitizen.id || mockUser.id;
     const citizenName = data.citizenName || currentCitizen.fullName || mockUser.fullName;
-    const citizenPhone = data.contactPhone || currentCitizen.phoneNumber || mockUser.phoneNumber;
+    const citizenPhone = data.contactPhone || data.citizenPhone || currentCitizen.phoneNumber || mockUser.phoneNumber;
     const citizenEmail = data.citizenEmail || currentCitizen.email || undefined;
 
     const reqId = `req-${Date.now()}`;
@@ -1129,6 +1144,7 @@ export const api = {
       citizenId,
       citizenName,
       citizenPhone,
+      contactPhone: data.contactPhone || citizenPhone,
       citizenEmail,
       title: data.title || `${resolvedCat} Assistance Request`,
       description: data.description || '',

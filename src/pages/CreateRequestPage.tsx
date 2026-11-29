@@ -61,7 +61,7 @@ export const CreateRequestPage: React.FC = () => {
   const [address, setAddress] = useState('');
   const [latitude, setLatitude] = useState<number>(6.0535);
   const [longitude, setLongitude] = useState<number>(80.2210);
-  const [contactPhone, setContactPhone] = useState('');
+  const [contactPhone, setContactPhone] = useState(user?.phoneNumber || '');
   const [crisisEventId, setCrisisEventId] = useState<string>('');
 
   const [loading, setLoading] = useState(false);
@@ -141,6 +141,12 @@ export const CreateRequestPage: React.FC = () => {
     setEvidenceImages((prev) => prev.filter((p) => p.id !== id));
     setUploadError(null);
   };
+
+  useEffect(() => {
+    if (user?.phoneNumber && !contactPhone) {
+      setContactPhone(user.phoneNumber);
+    }
+  }, [user]);
 
   useEffect(() => {
     async function loadEvents() {
