@@ -5,6 +5,8 @@ echo Starting SAHAYA Backend Microservices Architecture
 echo Connected to Neon Serverless PostgreSQL Cloud Database
 echo ====================================================
 
+cd /d "%~dp0"
+
 echo [1/7] Starting Sahaya.Identity.API (Port 5001)...
 start "Sahaya.Identity.API (5001)" cmd /k "cd src\Services\Identity.API && dotnet run"
 
