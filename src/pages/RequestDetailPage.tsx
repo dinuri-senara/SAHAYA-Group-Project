@@ -13,7 +13,9 @@ import {
   RotateCcw,
   Boxes,
   Home,
-  Camera
+  Camera,
+  Star,
+  X
 } from 'lucide-react';
 import { api } from '../services/api';
 import { AssistanceRequest, RequestUrgency, RequestStatusHistory } from '../types';
@@ -30,6 +32,7 @@ export const RequestDetailPage: React.FC = () => {
   const [request, setRequest] = useState<AssistanceRequest | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
 
   // Review & Override states
   const [showOverrideModal, setShowOverrideModal] = useState(false);
@@ -395,19 +398,29 @@ export const RequestDetailPage: React.FC = () => {
           {/* Attached Evidence Photos Preview (Coursework 1.1 A) */}
           {(request as any).evidenceImages && (request as any).evidenceImages.length > 0 && (
             <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-xs space-y-3">
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Camera className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                Attached Evidence Photos ({(request as any).evidenceImages.length})
-              </h3>
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Camera className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  Attached Evidence Photos ({(request as any).evidenceImages.length})
+                </h3>
+                <span className="text-[11px] text-blue-600 dark:text-blue-400 font-semibold">Click photo to enlarge</span>
+              </div>
               <p className="text-xs text-slate-500">Field photos submitted by citizen for damage & flood verification.</p>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1">
                 {(request as any).evidenceImages.map((imgUrl: string, idx: number) => (
-                  <div key={idx} className="h-32 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shadow-2xs group relative">
+                  <div
+                    key={idx}
+                    onClick={() => setSelectedPhoto(imgUrl)}
+                    className="h-32 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shadow-2xs group relative cursor-pointer"
+                  >
                     <img
                       src={imgUrl}
                       alt={`Evidence ${idx + 1}`}
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-200"
                     />
+                    <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-[11px] font-bold">
+                      View Full Size
+                    </div>
                   </div>
                 ))}
               </div>
@@ -471,6 +484,54 @@ export const RequestDetailPage: React.FC = () => {
                       </button>
                     </div>
                   )}
+                </div>
+              ) : request.status === 'Resolved' ? (
+                <div className="space-y-3">
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-xs flex items-center gap-1.5 text-emerald-900">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                        Aid Delivery Mission Completed
+                      </span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                        Resolved
+                      </span>
+                    </div>
+
+                    {/* Citizen Post-Delivery Feedback Details */}
+                    {request.citizenFeedback ? (
+                      <div className="pt-2 border-t border-emerald-200/80 space-y-2 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] uppercase font-bold text-emerald-700 tracking-wider">
+                            Citizen Post-Delivery Satisfaction
+                          </span>
+                          <span className="flex items-center gap-1 font-extrabold text-amber-600">
+                            <Star className="w-4 h-4 fill-amber-400 text-amber-500" />
+                            {request.citizenFeedback.rating} / 5.0 Stars
+                          </span>
+                        </div>
+                        {request.citizenFeedback.tags && request.citizenFeedback.tags.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {request.citizenFeedback.tags.map(t => (
+                              <span key={t} className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-white text-emerald-800 border border-emerald-300">
+                                {t}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {request.citizenFeedback.comments && (
+                          <p className="text-[11px] text-emerald-900 bg-white/90 p-2.5 rounded-lg border border-emerald-200 italic leading-relaxed">
+                            "{request.citizenFeedback.comments}"
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="pt-1.5 border-t border-emerald-200/70 text-[11px] text-emerald-700 flex items-center justify-between">
+                        <span>Citizen post-delivery feedback:</span>
+                        <span className="italic font-medium text-slate-500">Not submitted yet</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <p className="text-xs text-slate-500">
@@ -664,6 +725,34 @@ export const RequestDetailPage: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Evidence Image Lightbox Modal */}
+      {selectedPhoto && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setSelectedPhoto(null)}
+        >
+          <div
+            className="relative max-w-3xl max-h-[90vh] bg-slate-900 rounded-2xl overflow-hidden shadow-2xl p-2 border border-slate-700"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              onClick={() => setSelectedPhoto(null)}
+              className="absolute top-4 right-4 z-10 p-2 rounded-full bg-black/60 text-white hover:bg-black/90 transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={selectedPhoto}
+              alt="Disaster damage evidence full size"
+              className="w-full h-auto max-h-[80vh] object-contain rounded-xl"
+            />
+            <p className="text-center text-xs text-slate-300 py-2">
+              Citizen Disaster Damage Verification Photo (Click X or outside to close)
+            </p>
           </div>
         </div>
       )}
