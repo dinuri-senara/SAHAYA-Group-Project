@@ -1185,8 +1185,10 @@ export const api = {
         if (Array.isArray(items) && items.length > 0) {
           const mapped: Shelter[] = items.map((dto: any) => {
             const cap = Number(dto.totalCapacity || dto.capacity || 100);
-            const statusVal = dto.status === 1 || dto.status === 'Full' ? 'Full' 
-              : dto.status === 2 || dto.status === 'Closed' || dto.status === 'Inactive' ? 'Inactive' 
+            const occ = Number(dto.currentOccupancy) || 0;
+            const avail = dto.availableCapacity !== undefined ? Number(dto.availableCapacity) : Math.max(0, cap - occ);
+            const statusVal = dto.status === 2 || dto.status === 'Full' || avail <= 0 ? 'Full' 
+              : dto.status === 3 || dto.status === 'Closed' || dto.status === 'Inactive' ? 'Inactive' 
               : 'Active';
             return {
               id: String(dto.id),
@@ -1196,8 +1198,8 @@ export const api = {
               longitude: Number(dto.longitude) || 79.8612,
               totalCapacity: cap,
               capacity: cap,
-              currentOccupancy: Number(dto.currentOccupancy) || 0,
-              availableCapacity: dto.availableCapacity !== undefined ? Number(dto.availableCapacity) : Math.max(0, cap - (Number(dto.currentOccupancy) || 0)),
+              currentOccupancy: occ,
+              availableCapacity: avail,
               facilities: Array.isArray(dto.facilities) && dto.facilities.length > 0 ? dto.facilities : ['Clean Water', 'Sanitation', 'First Aid'],
               accessibilityInfo: dto.accessibilityInfo || 'Ramp and ground floor access available',
               contactPhone: dto.contactPhone || '+94 11 234 5678',
@@ -1228,6 +1230,11 @@ export const api = {
         const dto = json.data || json;
         if (dto && dto.id) {
           const cap = Number(dto.totalCapacity || dto.capacity || 100);
+          const occ = Number(dto.currentOccupancy) || 0;
+          const avail = dto.availableCapacity !== undefined ? Number(dto.availableCapacity) : Math.max(0, cap - occ);
+          const statusVal = dto.status === 2 || dto.status === 'Full' || avail <= 0 ? 'Full' 
+            : dto.status === 3 || dto.status === 'Closed' || dto.status === 'Inactive' ? 'Inactive' 
+            : 'Active';
           return {
             id: String(dto.id),
             name: dto.name,
@@ -1236,13 +1243,13 @@ export const api = {
             longitude: Number(dto.longitude),
             totalCapacity: cap,
             capacity: cap,
-            currentOccupancy: Number(dto.currentOccupancy) || 0,
-            availableCapacity: dto.availableCapacity !== undefined ? Number(dto.availableCapacity) : Math.max(0, cap - (Number(dto.currentOccupancy) || 0)),
+            currentOccupancy: occ,
+            availableCapacity: avail,
             facilities: Array.isArray(dto.facilities) ? dto.facilities : ['Clean Water', 'Sanitation'],
             accessibilityInfo: dto.accessibilityInfo || '',
             contactPhone: dto.contactPhone || '',
             contactPerson: dto.contactPerson || '',
-            status: dto.status === 1 || dto.status === 'Full' ? 'Full' : 'Active',
+            status: statusVal,
             createdAt: dto.createdAtUtc || new Date().toISOString(),
             waterStockLiters: Number(dto.waterStockLiters) || 0,
             foodRationBoxes: Number(dto.foodRationBoxes) || 0,
