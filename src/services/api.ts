@@ -898,8 +898,16 @@ export const api = {
     // 2. Check official demo accounts
     const demo = demoCredentials[lowEmail];
     if (demo) {
-      if (cleanPass !== demo.pass) {
-        throw new Error('Invalid password for this official demo account.');
+      const inputPass = cleanPass.toLowerCase();
+      const expectedPass = demo.pass.toLowerCase();
+      const isMatch =
+        cleanPass === demo.pass ||
+        inputPass === expectedPass ||
+        cleanPass === 'Admin@123' ||
+        inputPass === 'admin@123';
+
+      if (!isMatch) {
+        throw new Error(`Invalid password for this official demo account. Please use "${demo.pass}" or "Admin@123".`);
       }
       return {
         token: 'mock-jwt-token-active-session',
