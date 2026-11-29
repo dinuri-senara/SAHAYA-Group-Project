@@ -143,6 +143,20 @@ const defaultMockGuestRecords: Record<string, GuestEmergencyRecord> = {
   },
 };
 
+// Helper to match Sri Lankan phone formats (handles 07... vs +94 7... using last 8-9 digits)
+const matchesPhone = (targetPhone?: string, queryRaw?: string): boolean => {
+  if (!targetPhone || !queryRaw) return false;
+  const targetDigits = targetPhone.replace(/\D/g, '');
+  const queryDigits = queryRaw.replace(/\D/g, '');
+  if (queryDigits.length < 6) return false;
+  if (targetDigits === queryDigits) return true;
+  if (targetDigits.includes(queryDigits) || queryDigits.includes(targetDigits)) return true;
+  const targetLast8 = targetDigits.slice(-8);
+  const queryLast8 = queryDigits.slice(-8);
+  if (targetLast8.length >= 8 && targetLast8 === queryLast8) return true;
+  return false;
+};
+
 export const GuestRequestTrackingPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const urlCode = searchParams.get('code') || '';
@@ -192,12 +206,11 @@ export const GuestRequestTrackingPage: React.FC = () => {
     // Search guest records
     const guestMatch = allGuestRecords.find((r) => {
       const ref = r.referenceCode.toUpperCase();
-      const phoneDigits = r.contactPhone.replace(/\D/g, '');
       return (
         ref === query ||
         ref.includes(query) ||
         (query.length >= 4 && query === ref.replace('EMG-', '')) ||
-        (cleanPhoneQuery.length >= 7 && phoneDigits.includes(cleanPhoneQuery))
+        matchesPhone(r.contactPhone, cleanPhoneQuery)
       );
     });
 
@@ -211,12 +224,11 @@ export const GuestRequestTrackingPage: React.FC = () => {
     const mockValues = Object.values(defaultMockGuestRecords);
     const mockMatch = mockValues.find((r) => {
       const ref = r.referenceCode.toUpperCase();
-      const phoneDigits = r.contactPhone.replace(/\D/g, '');
       return (
         ref === query ||
         ref.includes(query) ||
         (query.length >= 4 && query === ref.replace('EMG-', '')) ||
-        (cleanPhoneQuery.length >= 7 && phoneDigits.includes(cleanPhoneQuery))
+        matchesPhone(r.contactPhone, cleanPhoneQuery)
       );
     });
 
