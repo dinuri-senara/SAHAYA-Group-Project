@@ -831,7 +831,7 @@ const saveStoredUsers = (users: UserSummary[]) => {
 };
 
 export const api = {
-  // Auth - Live Cloud Database via Gateway with Offline Fallback
+  // Auth - Strict Live Cloud Database via Gateway Only (No Offline/Mock Fallbacks)
   async login(email: string, password: string): Promise<AuthResponse> {
     const lowEmail = (email || '').toLowerCase().trim();
     const cleanPass = (password || '').trim();
@@ -856,79 +856,20 @@ export const api = {
         };
       } else {
         const errJson = await res.json().catch(() => ({}));
-        const msg = errJson.errorMessage || errJson.message;
-        if (msg) throw new Error(msg);
+        const msg = errJson.errorMessage || errJson.message || 'Invalid email or password.';
+        throw new Error(msg);
       }
     } catch (err: any) {
-      if (err.message && !err.message.includes('fetch')) {
-        throw err;
+      if (err.message && (err.message.includes('fetch') || err.message.includes('Failed to fetch') || err.message.includes('NetworkError'))) {
+        throw new Error('Backend services are offline. Please ensure the SAHAYA Backend Gateway (Port 5000) and Identity.API are running.');
       }
-      // If server unreachable, proceed to local demo accounts
+      throw err;
     }
-
-    // Valid demo credentials for offline testing
-    const demoCredentials: Record<string, { pass: string; role: UserRole; name: string }> = {
-      'admin@sahaya.org': { pass: 'Admin@123', role: 'Admin', name: 'Operational System Administrator' },
-      'admin@sahaya.lk': { pass: 'Admin@123', role: 'Admin', name: 'National Command Admin' },
-      'coordinator@sahaya.org': { pass: 'Coordinator@123', role: 'Coordinator', name: 'Chief Emergency Coordinator' },
-      'casemanager@sahaya.org': { pass: 'Case@123', role: 'CaseManager', name: 'Senior Incident Case Manager' },
-      'logistics@sahaya.org': { pass: 'Logistics@123', role: 'LogisticsManager', name: 'Resource & Logistics Director' },
-      'shelteradmin@sahaya.org': { pass: 'Shelter@123', role: 'ShelterAdmin', name: 'Camp & Shelter Administrator' },
-      'volunteercoord@sahaya.org': { pass: 'VolCoord@123', role: 'VolunteerCoordinator', name: 'Volunteer Mobilization Lead' },
-      'donor@sahaya.org': { pass: 'Donor@123', role: 'Donor', name: 'Aid Funding & Donor Officer' },
-      'partner@sahaya.org': { pass: 'Partner@123', role: 'PartnerOfficer', name: 'UN / Red Cross Partner Officer' },
-      'citizen@sahaya.org': { pass: 'Citizen@123', role: 'Citizen', name: 'Affected Citizen' },
-      'volunteer@sahaya.org': { pass: 'Volunteer@123', role: 'Volunteer', name: 'Field Response Volunteer' },
-    };
-
-    // 1. Check registered users in storage
-    const allUsers = getStoredUsers();
-    const existing = allUsers.find((u) => u.email.toLowerCase() === lowEmail);
-    if (existing) {
-      if (!cleanPass) throw new Error('Please enter a valid password.');
-      return {
-        token: 'mock-jwt-token-active-session',
-        userId: existing.id,
-        email: existing.email,
-        fullName: existing.fullName,
-        role: existing.role,
-        expiresIn: 86400,
-      };
-    }
-
-    // 2. Check official demo accounts
-    const demo = demoCredentials[lowEmail];
-    if (demo) {
-      if (cleanPass !== demo.pass) {
-        throw new Error('Invalid password for this official demo account.');
-      }
-      return {
-        token: 'mock-jwt-token-active-session',
-        userId: `u-demo-${demo.role.toLowerCase()}`,
-        email: lowEmail,
-        fullName: demo.name,
-        role: demo.role,
-        expiresIn: 86400,
-      };
-    }
-
-    throw new Error('No registered account found with this email. Please check your credentials or create an account first.');
   },
 
   async register(data: any): Promise<AuthResponse> {
     const roleNum = Number(data.role) || 1;
-    let resolvedRole: UserRole = 'Citizen';
-    if (roleNum === 2) resolvedRole = 'Coordinator';
-    else if (roleNum === 3) resolvedRole = 'Volunteer';
-    else if (roleNum === 4) resolvedRole = 'Donor';
-    else if (roleNum === 5) resolvedRole = 'Admin';
-    else if (roleNum === 6) resolvedRole = 'CaseManager';
-    else if (roleNum === 7) resolvedRole = 'LogisticsManager';
-    else if (roleNum === 8) resolvedRole = 'ShelterAdmin';
-    else if (roleNum === 9) resolvedRole = 'VolunteerCoordinator';
-    else if (roleNum === 10) resolvedRole = 'PartnerOfficer';
 
-    // 1. Attempt live registration into Neon Cloud Database via Gateway
     try {
       const res = await fetch('/api/v1/auth/register', {
         method: 'POST',
@@ -955,44 +896,16 @@ export const api = {
         };
       } else {
         const errJson = await res.json().catch(() => ({}));
-        if (errJson.errorMessage) {
-          throw new Error(errJson.errorMessage);
-        }
+        const msg = errJson.errorMessage || errJson.message || 'Registration failed on server.';
+        throw new Error(msg);
       }
     } catch (err: any) {
-      if (err.message && !err.message.includes('fetch')) {
-        throw err;
+      if (err.message && (err.message.includes('fetch') || err.message.includes('Failed to fetch') || err.message.includes('NetworkError'))) {
+        throw new Error('Backend services are offline. Unable to reach registration database.');
       }
-      // Fallback to local storage if offline
+      throw err;
     }
-
-    // Official staff roles require Administrator verification
-    const isPublicRole = resolvedRole === 'Citizen' || resolvedRole === 'Donor';
-    const isActive = isPublicRole;
-
-    const newUser: UserSummary = {
-      id: `u-reg-${Date.now()}`,
-      email: data.email,
-      fullName: data.fullName,
-      role: resolvedRole,
-      isActive: isActive,
-      createdAt: new Date().toISOString(),
-    };
-
-    const allUsers = getStoredUsers();
-    allUsers.unshift(newUser);
-    saveStoredUsers(allUsers);
-
-    return {
-      token: 'mock-jwt-token-new-reg',
-      userId: newUser.id,
-      email: data.email,
-      fullName: data.fullName,
-      role: resolvedRole,
-      expiresIn: 86400,
-    };
   },
-
   async getCurrentUser(): Promise<User> {
     try {
       const saved = localStorage.getItem('sahaya_user');
