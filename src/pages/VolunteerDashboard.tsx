@@ -1,13 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
-  CheckSquare,
   Clock,
   CheckCircle2,
   AlertCircle,
   MapPin,
   Calendar,
   Sparkles,
-  Compass,
   ClipboardList,
   ShieldCheck,
   Send,
@@ -26,11 +24,10 @@ import { LoadingState, ErrorState, EmptyState } from '../components/StateViews';
 export const VolunteerDashboard: React.FC = () => {
   const [profile, setProfile] = useState<VolunteerProfile | null>(null);
   const [myTasks, setMyTasks] = useState<VolunteerTask[]>([]);
-  const [availableTasks, setAvailableTasks] = useState<VolunteerTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'assigned' | 'available'>('assigned');
+  const [activeTab, setActiveTab] = useState<'assigned' | 'completed'>('assigned');
 
   // Check-in modal state
   const [showCheckInModal, setShowCheckInModal] = useState(false);
@@ -46,14 +43,12 @@ export const VolunteerDashboard: React.FC = () => {
     try {
       setLoading(true);
       setError(null);
-      const [p, myT, availT] = await Promise.all([
+      const [p, myT] = await Promise.all([
         api.getMyVolunteerProfile().catch(() => null),
         api.getMyVolunteerTasks().catch(() => []),
-        api.getAvailableVolunteerTasks().catch(() => []),
       ]);
       setProfile(p);
       setMyTasks(myT);
-      setAvailableTasks(availT);
     } catch (err: any) {
       console.error(err);
       setError(err.message || 'Failed to load volunteer dispatch data.');
@@ -73,20 +68,6 @@ export const VolunteerDashboard: React.FC = () => {
       await loadData();
     } catch (err: any) {
       alert(err.message || 'Failed to update task status');
-    } finally {
-      setUpdatingTaskId(null);
-    }
-  };
-
-  const handleAcceptMission = async (taskId: string) => {
-    setUpdatingTaskId(taskId);
-    try {
-      await api.acceptVolunteerTask(taskId);
-      alert('Mission accepted successfully! It is now listed under your Assigned Missions.');
-      await loadData();
-      setActiveTab('assigned');
-    } catch (err: any) {
-      alert(err.message || 'Failed to accept mission.');
     } finally {
       setUpdatingTaskId(null);
     }
@@ -126,15 +107,17 @@ export const VolunteerDashboard: React.FC = () => {
     return <ErrorState message={error} onRetry={loadData} />;
   }
 
-  // Calculate 5 specified widget KPIs:
-  // 1. Available missions
-  const availableCount = availableTasks.length;
-  // 2. Assigned missions
+  // Calculate widget KPIs:
+  // 1. Assigned missions
   const assignedCount = myTasks.filter(t => t.status === 'Assigned' || t.status === 'Accepted').length;
-  // 3. In-progress tasks
+  // 2. In-progress tasks
   const inProgressCount = myTasks.filter(t => t.status === 'InProgress').length;
-  // 4. Completed missions
+  // 3. Completed missions
   const completedCount = myTasks.filter(t => t.status === 'Completed').length;
+
+  // Active/Upcoming missions (Assigned, Accepted, InProgress) vs Finished (Completed)
+  const activeAssignedTasks = myTasks.filter(t => t.status === 'Assigned' || t.status === 'Accepted' || t.status === 'InProgress');
+  const completedTasks = myTasks.filter(t => t.status === 'Completed');
 
   return (
     <div className="space-y-6">
@@ -269,15 +252,8 @@ export const VolunteerDashboard: React.FC = () => {
         );
       })()}
 
-      {/* 5 Required Dashboard Widgets */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-5">
-        <StatCard
-          title="Available Missions"
-          value={availableCount}
-          subtitle="Open for acceptance"
-          icon={<Compass className="w-5 h-5" />}
-          variant={availableCount > 0 ? 'warning' : 'default'}
-        />
+      {/* Volunteer Mission Status Widgets */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5">
         <StatCard
           title="Assigned Missions"
           value={assignedCount}
@@ -301,10 +277,10 @@ export const VolunteerDashboard: React.FC = () => {
         />
       </div>
 
-      {/* Mission Tabs: Assigned Missions vs Available Missions */}
+      {/* Mission Tabs: Assigned Missions vs Completed Missions */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setActiveTab('assigned')}
               className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
@@ -314,40 +290,40 @@ export const VolunteerDashboard: React.FC = () => {
               }`}
             >
               <ClipboardList className="w-4 h-4" />
-              My Assigned Missions ({myTasks.length})
+              My Assigned Missions ({activeAssignedTasks.length})
             </button>
             <button
-              onClick={() => setActiveTab('available')}
+              onClick={() => setActiveTab('completed')}
               className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                activeTab === 'available'
+                activeTab === 'completed'
                   ? 'bg-blue-600 dark:bg-blue-600 text-white shadow-xs'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              <Compass className="w-4 h-4" />
-              Available Missions ({availableTasks.length})
+              <CheckCircle2 className="w-4 h-4" />
+              Completed Missions ({completedTasks.length})
             </button>
           </div>
 
           <span className="text-xs text-slate-500 font-medium">
-            {activeTab === 'assigned' ? 'Track your active field objectives' : 'Eligible tasks ready for voluntary dispatch'}
+            {activeTab === 'assigned' ? 'Track your active and upcoming field objectives' : 'Log of successfully finalized relief deliveries'}
           </span>
         </div>
 
-        {/* Tab 1: My Assigned Tasks */}
+        {/* Tab 1: My Assigned Tasks (Assigned, Accepted, InProgress) */}
         {activeTab === 'assigned' && (
           <div>
-            {myTasks.length === 0 ? (
+            {activeAssignedTasks.length === 0 ? (
               <EmptyState
-                title="No Missions Currently Assigned"
-                description="You do not currently have any active assignments. Switch to the 'Available Missions' tab to view and accept pending dispatches."
+                title="No Active Missions Currently Assigned"
+                description="You do not currently have any active assignments. Switch to 'Completed Missions' to view past deliveries."
                 icon={<ClipboardList className="w-8 h-8" />}
-                actionText="Browse Available Missions"
-                onAction={() => setActiveTab('available')}
+                actionText={completedTasks.length > 0 ? "View Completed Missions" : undefined}
+                onAction={() => setActiveTab('completed')}
               />
             ) : (
               <div className="space-y-4">
-                {myTasks.map(task => (
+                {activeAssignedTasks.map(task => (
                   <div
                     key={task.id}
                     className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200/90 shadow-2xs hover:border-blue-500 dark:border-blue-400/40 transition"
@@ -429,12 +405,6 @@ export const VolunteerDashboard: React.FC = () => {
                             Mark Completed
                           </button>
                         )}
-
-                        {task.status === 'Completed' && (
-                          <span className="text-xs font-bold text-emerald-700 flex items-center gap-1.5 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200">
-                            <CheckCircle2 className="w-4 h-4" /> Mission Completed
-                          </span>
-                        )}
                       </div>
                     </div>
                   </div>
@@ -444,31 +414,32 @@ export const VolunteerDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* Tab 2: Available Missions (Open for acceptance) */}
-        {activeTab === 'available' && (
+        {/* Tab 2: Completed Missions */}
+        {activeTab === 'completed' && (
           <div>
-            {availableTasks.length === 0 ? (
+            {completedTasks.length === 0 ? (
               <EmptyState
-                title="No Available Missions Awaiting Responders"
-                description="There are currently no open unassigned tasks. All active relief requests are either staffed or pending coordinator triage."
-                icon={<Compass className="w-8 h-8" />}
+                title="No Completed Missions Yet"
+                description="Completed field missions and delivered relief dispatches will appear here once finalized."
+                icon={<CheckCircle2 className="w-8 h-8" />}
+                actionText={activeAssignedTasks.length > 0 ? "View Assigned Missions" : undefined}
+                onAction={() => setActiveTab('assigned')}
               />
             ) : (
               <div className="space-y-4">
-                {availableTasks.map(task => (
+                {completedTasks.map(task => (
                   <div
                     key={task.id}
-                    className="p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs hover:border-blue-500 dark:border-blue-400/50 transition"
+                    className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200/90 shadow-2xs hover:border-emerald-500/40 transition"
                   >
                     <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
-                      <div className="flex-1 space-y-1.5">
+                      <div className="flex-1 space-y-2">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 uppercase">
-                            Open for Acceptance
-                          </span>
+                          <StatusBadge status={task.status} size="sm" />
                           <UrgencyBadge urgency={task.priority} size="sm" />
                           {task.deadline && (
-                            <span className="text-xs font-semibold text-slate-500">
+                            <span className="text-xs font-semibold text-slate-500 flex items-center gap-1">
+                              <Calendar className="w-3.5 h-3.5 text-slate-400" />
                               Target Date: {new Date(task.deadline).toLocaleDateString()}
                             </span>
                           )}
@@ -483,20 +454,24 @@ export const VolunteerDashboard: React.FC = () => {
                         </p>
 
                         {task.requestTitle && (
-                          <p className="text-xs text-blue-700 dark:text-blue-300 font-semibold">
-                            Emergency Request: {task.requestTitle}
+                          <p className="text-xs text-blue-700 dark:text-blue-300 font-semibold flex items-center gap-1.5">
+                            <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-600" />
+                            Target Emergency: {task.requestTitle}
+                          </p>
+                        )}
+
+                        {task.notes && (
+                          <p className="text-xs text-slate-500 italic bg-white p-2 rounded-lg border border-slate-200">
+                            Coordinator Field Note: {task.notes}
                           </p>
                         )}
                       </div>
 
-                      <button
-                        disabled={updatingTaskId === task.id}
-                        onClick={() => handleAcceptMission(task.id)}
-                        className="px-4 py-2.5 rounded-xl text-xs font-bold bg-blue-600 dark:bg-blue-600 hover:bg-blue-600 dark:bg-blue-500 text-white transition cursor-pointer shadow-md shrink-0 flex items-center gap-1.5"
-                      >
-                        <CheckSquare className="w-4 h-4" />
-                        Accept This Mission
-                      </button>
+                      <div className="shrink-0 pt-2 md:pt-0">
+                        <span className="text-xs font-bold text-emerald-700 flex items-center gap-1.5 bg-emerald-50 px-3.5 py-2 rounded-xl border border-emerald-200">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Mission Completed
+                        </span>
+                      </div>
                     </div>
                   </div>
                 ))}

@@ -141,59 +141,46 @@ export const CitizenDashboard: React.FC = () => {
 
   const displayList = filteredRequests.slice(0, 10);
 
+  const getStepIndex = (status: RequestStatus): number => {
+    if (status === 'Submitted') return 1;
+    if (status === 'UnderReview' || status === 'Pending') return 2;
+    if (status === 'Approved') return 3;
+    if (status === 'Assigned' || status === 'InProgress') return 4;
+    if (status === 'Resolved') return 5;
+    return 1;
+  };
+
   const loadData = async () => {
     try {
       setLoading(true);
       setError(null);
-      const [reqs, shlts, notifs] = await Promise.all([
-        api.getRequests(),
+      const [myReqs, shlts, notifs] = await Promise.all([
+        api.getMyRequests(user),
         api.getShelters(true),
         api.getNotifications(),
       ]);
 
-      // Ensure a resolved request exists so citizens can view & test the Post-Delivery Feedback feature
-      const resolvedExists = reqs.some(r => r.status === 'Resolved');
-      const enrichedReqs = resolvedExists
-        ? reqs
-        : [
-            ...reqs,
-            {
-              id: 'req-4',
-              citizenId: 'cit-4',
-              citizenName: 'Chaminda Silva',
-              citizenPhone: '+94 76 892 1100',
-              title: 'Emergency Life Jackets & Flood Rescue Boat Evacuation',
-              category: 'Rescue' as any,
-              urgency: 'Immediate' as any,
-              description: 'Families evacuated to safe high ground. 8 life jackets delivered and residents secured.',
-              location: 'Sedawatta Ferry Point, Kelani River Basin',
-              latitude: 6.946,
-              longitude: 79.882,
-              peopleCount: 8,
-              status: 'Resolved' as any,
-              statusHistory: [
-                {
-                  id: 'h-4-1',
-                  assistanceRequestId: 'req-4',
-                  newStatus: 'Submitted' as RequestStatus,
-                  changedByName: 'Chaminda Silva',
-                  timestamp: '2026-11-18T10:00:00Z',
-                  notes: 'Flood rescue assistance request',
-                },
-                {
-                  id: 'h-4-2',
-                  assistanceRequestId: 'req-4',
-                  newStatus: 'Resolved' as RequestStatus,
-                  changedByName: 'Navy Rescue Unit #4',
-                  timestamp: '2026-11-18T14:20:00Z',
-                  notes: 'Rescue completed and evacuees transported safely to Kelaniya MV Camp.',
-                },
-              ],
-              createdAt: '2026-11-18T10:00:00Z',
-            } as AssistanceRequest,
-          ];
+      // Strict user boundary: ensure only requests belonging to this authenticated citizen account are displayed
+      const citizenOnlyRequests = (myReqs || []).filter(r => {
+        if (!user) return false;
+        // 1. Match citizen ID (exact unique user ID match)
+        if (user.id && r.citizenId && String(r.citizenId).trim().toLowerCase() === String(user.id).trim().toLowerCase()) {
+          return true;
+        }
+        // 2. Match unique user email
+        if (user.email) {
+          const emailLower = user.email.trim().toLowerCase();
+          if ((r as any).citizenEmail && (r as any).citizenEmail.trim().toLowerCase() === emailLower) {
+            return true;
+          }
+          if (r.statusHistory && r.statusHistory.some((h: any) => h.changedByEmail?.trim().toLowerCase() === emailLower)) {
+            return true;
+          }
+        }
+        return false;
+      });
 
-      setRequests(enrichedReqs);
+      setRequests(citizenOnlyRequests);
       setShelters(shlts);
       setNotifications(notifs);
     } catch (err: any) {
@@ -206,7 +193,7 @@ export const CitizenDashboard: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [user?.id, user?.email]);
 
   if (loading) {
     return <LoadingState message="Loading Citizen Portal & Emergency Requests..." count={4} />;
@@ -623,8 +610,13 @@ export const CitizenDashboard: React.FC = () => {
                             </span>
                           </div>
 
-                          <h3 className="font-bold text-sm text-slate-900 group-hover:text-blue-600 dark:text-blue-400 transition truncate">
-                            {req.title || `${req.category || 'Emergency'} Assistance Request`}
+                          <h3 className="font-bold text-sm text-slate-900 group-hover:text-blue-600 dark:text-blue-400 transition truncate flex items-center gap-2">
+                            <span>{req.title || `${req.category || 'Emergency'} Assistance Request`}</span>
+                            {req.id && (
+                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-600 font-normal shrink-0">
+                                {req.id.startsWith('EMG-') ? req.id : `#${req.id.replace('req-', '').slice(-6)}`}
+                              </span>
+                            )}
                           </h3>
 
                           {/* Reassuring Plain-English Status Meaning */}
@@ -702,21 +694,64 @@ export const CitizenDashboard: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Visual Status Tracking Stepper */}
-                      <div className="mt-4 pt-3 border-t border-slate-200/70">
-                        <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 mb-1.5">
-                          <span className={isPending ? 'text-amber-600 font-bold' : 'text-slate-400'}>1. Triage Review</span>
-                          <span className={isApproved ? 'text-blue-600 dark:text-blue-400 font-bold' : 'text-slate-400'}>2. Approved & Dispatched</span>
-                          <span className={isResolved ? 'text-emerald-600 font-bold' : 'text-slate-400'}>3. Aid Delivered</span>
-                        </div>
-                        <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all duration-500 ${
-                              isResolved ? 'w-full bg-emerald-500' : isApproved ? 'w-2/3 bg-blue-600 dark:bg-blue-500' : 'w-1/3 bg-amber-500'
-                            }`}
-                          />
-                        </div>
-                      </div>
+                      {/* Visual 5-Stage Status Tracking Stepper */}
+                      {(() => {
+                        const stepIdx = getStepIndex(req.status);
+                        const lifecycleSteps = [
+                          { num: 1, label: '1. Submitted' },
+                          { num: 2, label: '2. Triage' },
+                          { num: 3, label: '3. Approved' },
+                          { num: 4, label: '4. Dispatched' },
+                          { num: 5, label: '5. Delivered' },
+                        ];
+                        return (
+                          <div className="mt-4 pt-3 border-t border-slate-200/70">
+                            <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-semibold text-slate-500 mb-1.5">
+                              {lifecycleSteps.map(s => {
+                                const isCurrent = stepIdx === s.num;
+                                const isDone = stepIdx > s.num;
+                                return (
+                                  <span
+                                    key={s.num}
+                                    className={`transition-colors ${
+                                      isCurrent
+                                        ? s.num === 5
+                                          ? 'text-emerald-600 font-bold'
+                                          : s.num === 4
+                                          ? 'text-blue-600 dark:text-blue-400 font-bold'
+                                          : s.num === 3
+                                          ? 'text-indigo-600 dark:text-indigo-400 font-bold'
+                                          : s.num === 2
+                                          ? 'text-amber-600 font-bold'
+                                          : 'text-sky-600 font-bold'
+                                        : isDone
+                                        ? 'text-slate-800 dark:text-slate-200 font-semibold'
+                                        : 'text-slate-400'
+                                    }`}
+                                  >
+                                    {s.label}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                            <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all duration-500 ${
+                                  stepIdx === 5
+                                    ? 'w-full bg-emerald-500'
+                                    : stepIdx === 4
+                                    ? 'w-4/5 bg-blue-600 dark:bg-blue-500'
+                                    : stepIdx === 3
+                                    ? 'w-3/5 bg-indigo-600 dark:bg-indigo-500'
+                                    : stepIdx === 2
+                                    ? 'w-2/5 bg-amber-500'
+                                    : 'w-1/5 bg-sky-500'
+                                }`}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </Link>
                   );
                 })}

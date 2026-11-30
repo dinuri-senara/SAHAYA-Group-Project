@@ -13,7 +13,8 @@ import {
   Sliders,
   ChevronRight,
   ExternalLink,
-  Bot
+  Bot,
+  Camera
 } from 'lucide-react';
 import { AssistanceRequest, AIRecommendation, DuplicateMatch } from '../types';
 import { api } from '../services/api';
@@ -257,6 +258,22 @@ export const CoordinatorAIReviewPage: React.FC = () => {
                     </p>
                   )}
                 </div>
+
+                {/* Uploaded Evidence Photos */}
+                {selectedRequest.evidenceImages && selectedRequest.evidenceImages.length > 0 && (
+                  <div className="mt-4 pt-3 border-t border-slate-100">
+                    <span className="text-xs font-bold text-slate-700 block mb-2 flex items-center gap-1.5">
+                      <Camera className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" /> Attached Disaster Photos ({selectedRequest.evidenceImages.length}):
+                    </span>
+                    <div className="grid grid-cols-3 gap-2">
+                      {selectedRequest.evidenceImages.map((img, idx) => (
+                        <div key={idx} className="h-24 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shadow-2xs">
+                          <img src={img} alt={`Evidence ${idx + 1}`} className="w-full h-full object-cover" />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Explainable AI Engine Assessment Card */}

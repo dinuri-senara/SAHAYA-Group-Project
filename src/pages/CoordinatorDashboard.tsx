@@ -16,7 +16,9 @@ import {
   CheckSquare,
   CheckCircle2,
   ExternalLink,
-  Info
+  Info,
+  Star,
+  Camera
 } from 'lucide-react';
 import {
   PieChart,
@@ -33,7 +35,7 @@ import { StatusBadge, UrgencyBadge } from '../components/StatusBadge';
 import { LoadingState, ErrorState, EmptyState } from '../components/StateViews';
 import { MapComponent } from '../components/MapComponent';
 
-type TriageFilter = 'All' | 'Pending' | 'Critical' | 'Approved' | 'InProgress';
+type TriageFilter = 'All' | 'Pending' | 'Critical' | 'Approved' | 'InProgress' | 'Completed';
 
 const URGENCY_PRIORITY: Record<string, number> = {
   Critical: 4,
@@ -130,10 +132,15 @@ export const CoordinatorDashboard: React.FC = () => {
     return resources.filter(r => r.isLowStock);
   }, [resources]);
 
+  const activeCriticalCount = useMemo(() => {
+    if (!data?.recentRequests) return 0;
+    return data.recentRequests.filter(r => (r.urgency === 'Critical' || r.urgency === 'Immediate') && r.status !== 'Resolved' && r.status !== 'Rejected' && r.status !== 'Cancelled').length;
+  }, [data]);
+
   // 1.2 & 3: Six verified, non-fabricated metrics
   const activeIncidentsCount = data?.activeIncidents ?? data?.activeEvents?.length ?? 0;
   const requestsAwaitingReview = data?.pendingRequests ?? 0;
-  const highPriorityEmergencies = data?.criticalRequests ?? 0;
+  const highPriorityEmergencies = activeCriticalCount;
   const approvedAwaitingAllocation = data?.approvedRequests ?? 0;
   const availableResourcesCount = useMemo(() => {
     if (!resources || resources.length === 0) return 0;
@@ -144,6 +151,16 @@ export const CoordinatorDashboard: React.FC = () => {
   const activeDistributionsCount = useMemo(() => {
     if (!data?.recentRequests) return 'N/A';
     return data.recentRequests.filter(r => r.status === 'InProgress').length;
+  }, [data]);
+
+  const activeRequestsCount = useMemo(() => {
+    if (!data?.recentRequests) return 0;
+    return data.recentRequests.filter(r => r.status !== 'Resolved' && r.status !== 'Rejected' && r.status !== 'Cancelled').length;
+  }, [data]);
+
+  const completedRequestsCount = useMemo(() => {
+    if (!data?.recentRequests) return 0;
+    return data.recentRequests.filter(r => r.status === 'Resolved').length;
   }, [data]);
 
   // Task 1.3: Non-overlapping Status Chart Data
@@ -200,15 +217,19 @@ export const CoordinatorDashboard: React.FC = () => {
 
     let list = [...data.recentRequests];
 
-    // Status / Urgency Filter
-    if (triageFilter === 'Pending') {
+    // Status / Urgency Filter: Completed requests live in their own dedicated pile
+    if (triageFilter === 'All') {
+      list = list.filter(r => r.status !== 'Resolved' && r.status !== 'Rejected' && r.status !== 'Cancelled');
+    } else if (triageFilter === 'Pending') {
       list = list.filter(r => r.status === 'Submitted' || r.status === 'UnderReview');
     } else if (triageFilter === 'Critical') {
-      list = list.filter(r => r.urgency === 'Critical');
+      list = list.filter(r => r.urgency === 'Critical' && r.status !== 'Resolved');
     } else if (triageFilter === 'Approved') {
       list = list.filter(r => r.status === 'Approved');
     } else if (triageFilter === 'InProgress') {
       list = list.filter(r => r.status === 'InProgress');
+    } else if (triageFilter === 'Completed') {
+      list = list.filter(r => r.status === 'Resolved');
     }
 
     // Search query filter (ID, Title, Citizen Name, Location)
@@ -222,16 +243,19 @@ export const CoordinatorDashboard: React.FC = () => {
       );
     }
 
-    // Task 2 Sorting: Primary by Urgency (Critical -> High -> Medium -> Low),
-    // Secondary by oldest submission first (earliest createdAt)
-    list.sort((a, b) => {
-      const weightA = URGENCY_PRIORITY[a.urgency] || 0;
-      const weightB = URGENCY_PRIORITY[b.urgency] || 0;
-      if (weightB !== weightA) {
-        return weightB - weightA; // Higher urgency first
-      }
-      return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(); // Oldest first
-    });
+    // Sorting: Completed requests sorted by newest resolved first; active queue by urgency
+    if (triageFilter === 'Completed') {
+      list.sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime());
+    } else {
+      list.sort((a, b) => {
+        const weightA = URGENCY_PRIORITY[a.urgency] || 0;
+        const weightB = URGENCY_PRIORITY[b.urgency] || 0;
+        if (weightB !== weightA) {
+          return weightB - weightA; // Higher urgency first
+        }
+        return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(); // Oldest first
+      });
+    }
 
     return list;
   }, [data?.recentRequests, triageFilter, searchQuery]);
@@ -494,7 +518,7 @@ export const CoordinatorDashboard: React.FC = () => {
                   triageFilter === 'All' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                All Requests ({data.recentRequests?.length || 0})
+                Active Queue ({activeRequestsCount})
               </button>
               <button
                 onClick={() => setTriageFilter('Pending')}
@@ -512,7 +536,7 @@ export const CoordinatorDashboard: React.FC = () => {
                   triageFilter === 'Critical' ? 'bg-white text-red-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Critical Emergencies ({data.criticalRequests})
+                Critical Emergencies ({activeCriticalCount})
               </button>
               <button
                 onClick={() => setTriageFilter('Approved')}
@@ -532,14 +556,27 @@ export const CoordinatorDashboard: React.FC = () => {
               >
                 In Progress ({activeDistributionsCount})
               </button>
+              <button
+                onClick={() => setTriageFilter('Completed')}
+                aria-pressed={triageFilter === 'Completed'}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  triageFilter === 'Completed' ? 'bg-white text-emerald-800 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Completed ({completedRequestsCount})
+              </button>
             </div>
           </div>
 
           {/* Request Cards List */}
           {processedRequests.length === 0 ? (
             <EmptyState
-              title="No Requests Match Filter"
-              description="No assistance requests in the queue match your active filter criteria or search keyword."
+              title={triageFilter === 'Completed' ? "No Completed Requests Found" : "No Requests Match Filter"}
+              description={
+                triageFilter === 'Completed'
+                  ? "Assistance requests marked completed on site by response units will appear here for post-delivery review."
+                  : "No assistance requests in the queue match your active filter criteria or search keyword."
+              }
               actionText={isFiltersActive ? 'Clear Active Filters' : undefined}
               onAction={isFiltersActive ? handleClearFilters : undefined}
             />
@@ -547,12 +584,16 @@ export const CoordinatorDashboard: React.FC = () => {
             <div className="space-y-3">
               {processedRequests.map((req: AssistanceRequest) => {
                 const isCritical = req.urgency === 'Critical';
+                const isResolved = req.status === 'Resolved';
+                const reqFeedback = (req as any).citizenFeedback;
 
                 return (
                   <div
                     key={req.id}
                     className={`p-4 rounded-2xl bg-white border transition shadow-xs ${
-                      isCritical
+                      isResolved
+                        ? 'border-emerald-200 hover:border-emerald-400 bg-emerald-50/10'
+                        : isCritical
                         ? 'border-red-300 border-l-4 border-l-red-500 bg-red-50/10'
                         : 'border-slate-200 hover:border-blue-500 dark:border-blue-400/40'
                     }`}
@@ -584,8 +625,70 @@ export const CoordinatorDashboard: React.FC = () => {
                           <span>Submitted: <strong className="text-slate-800">{new Date(req.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</strong></span>
                         </div>
 
+                        {/* Uploaded Damage / Evidence Photos Preview */}
+                        {req.evidenceImages && req.evidenceImages.length > 0 && (
+                          <div className="flex items-center gap-2 pt-1.5">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
+                              <Camera className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" /> Evidence:
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {req.evidenceImages.map((imgUrl: string, idx: number) => (
+                                <img
+                                  key={idx}
+                                  src={imgUrl}
+                                  alt="Damage evidence thumbnail"
+                                  className="w-8 h-8 rounded-lg object-cover border border-slate-200 shadow-2xs hover:scale-110 transition cursor-pointer"
+                                />
+                              ))}
+                              <span className="text-[10px] font-semibold text-slate-500">
+                                ({req.evidenceImages.length} photo{req.evidenceImages.length > 1 ? 's' : ''} attached)
+                              </span>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Citizen Post-Delivery Feedback or Completion Details */}
+                        {isResolved && (
+                          <div className="mt-2.5 pt-2.5 border-t border-slate-100">
+                            {reqFeedback ? (
+                              <div className="p-2.5 rounded-xl bg-emerald-50/90 border border-emerald-200 text-xs text-emerald-950 space-y-1.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="flex items-center gap-1.5 font-bold text-emerald-900">
+                                    <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
+                                    Citizen Rating: {reqFeedback.rating}/5 Stars
+                                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">
+                                      {reqFeedback.rating === 5 ? 'Excellent' : reqFeedback.rating === 4 ? 'Good' : reqFeedback.rating === 3 ? 'Satisfactory' : 'Needs Improvement'}
+                                    </span>
+                                  </span>
+                                  {reqFeedback.tags && reqFeedback.tags.length > 0 && (
+                                    <div className="flex flex-wrap gap-1">
+                                      {reqFeedback.tags.map((t: string) => (
+                                        <span key={t} className="text-[10px] px-1.5 py-0.5 rounded bg-white text-emerald-800 border border-emerald-200 font-semibold">
+                                          {t}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                                {reqFeedback.comments && (
+                                  <p className="text-[11px] text-emerald-800 italic bg-white/70 p-2 rounded-lg border border-emerald-200/60">
+                                    "{reqFeedback.comments}"
+                                  </p>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="p-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs text-slate-500">
+                                <span className="flex items-center gap-1.5 font-semibold text-emerald-700">
+                                  <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Aid Delivered (Mission Completed)
+                                </span>
+                                <span className="text-[11px] text-slate-400 italic">Citizen feedback pending</span>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         {/* AI Recommendation Snapshot */}
-                        {req.latestRecommendation ? (
+                        {!isResolved && (req.latestRecommendation ? (
                           <div className="mt-2.5 p-2.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/60 text-xs text-teal-950">
                             <div className="flex items-center gap-1.5 font-bold text-[11px] text-blue-900 dark:text-blue-200 mb-0.5">
                               <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
@@ -604,23 +707,29 @@ export const CoordinatorDashboard: React.FC = () => {
                             <Info className="w-3 h-3 text-slate-400" />
                             <span>AI triage recommendation pending officer assessment.</span>
                           </div>
-                        )}
+                        ))}
                       </div>
 
                       {/* Review Action Links */}
                       <div className="flex sm:flex-col gap-2 shrink-0">
                         <Link
                           to={`/requests/${req.id}`}
-                          className="px-3.5 py-2 rounded-xl bg-blue-600 dark:bg-blue-600 hover:bg-blue-600 dark:bg-blue-500 text-white font-bold text-xs text-center transition shadow-xs flex items-center justify-center gap-1"
+                          className={`px-3.5 py-2 rounded-xl text-white font-bold text-xs text-center transition shadow-xs flex items-center justify-center gap-1 ${
+                            isResolved
+                              ? 'bg-emerald-600 hover:bg-emerald-700'
+                              : 'bg-blue-600 dark:bg-blue-600 hover:bg-blue-600 dark:bg-blue-500'
+                          }`}
                         >
-                          Review Request &rarr;
+                          {isResolved ? 'View Completed Mission \u2192' : 'Review Request \u2192'}
                         </Link>
-                        <Link
-                          to="/coordinator/ai-review"
-                          className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[11px] text-center transition"
-                        >
-                          AI Oversight
-                        </Link>
+                        {!isResolved && (
+                          <Link
+                            to="/coordinator/ai-review"
+                            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[11px] text-center transition"
+                          >
+                            AI Oversight
+                          </Link>
+                        )}
                       </div>
                     </div>
                   </div>

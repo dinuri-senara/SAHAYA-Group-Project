@@ -29,9 +29,11 @@ import {
 import { api } from '../services/api';
 import { CrisisEvent } from '../types';
 import { MapComponent } from '../components/MapComponent';
+import { useAuth } from '../context/AuthContext';
 
 export const CreateRequestPage: React.FC = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const [events, setEvents] = useState<CrisisEvent[]>([]);
 
@@ -59,7 +61,7 @@ export const CreateRequestPage: React.FC = () => {
   const [address, setAddress] = useState('');
   const [latitude, setLatitude] = useState<number>(6.0535);
   const [longitude, setLongitude] = useState<number>(80.2210);
-  const [contactPhone, setContactPhone] = useState('');
+  const [contactPhone, setContactPhone] = useState(user?.phoneNumber || '');
   const [crisisEventId, setCrisisEventId] = useState<string>('');
 
   const [loading, setLoading] = useState(false);
@@ -89,20 +91,45 @@ export const CreateRequestPage: React.FC = () => {
 
     setUploadError(null);
     Array.from(files).forEach((file) => {
-      if (file.size > 5 * 1024 * 1024) {
-        setUploadError(`File "${file.name}" exceeds maximum 5MB size limit.`);
+      if (file.size > 10 * 1024 * 1024) {
+        setUploadError(`File "${file.name}" exceeds maximum 10MB size limit.`);
         return;
       }
       const reader = new FileReader();
       reader.onload = (event) => {
         if (event.target?.result) {
-          const newPhoto: UploadedPhoto = {
-            id: `img-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-            name: file.name,
-            size: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
-            url: event.target.result as string,
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            const maxDim = 800;
+            let width = img.width;
+            let height = img.height;
+            if (width > maxDim || height > maxDim) {
+              if (width > height) {
+                height = Math.round((height * maxDim) / width);
+                width = maxDim;
+              } else {
+                width = Math.round((width * maxDim) / height);
+                height = maxDim;
+              }
+            }
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(img, 0, 0, width, height);
+              const compressedUrl = canvas.toDataURL('image/jpeg', 0.65);
+              const kbSize = Math.round((compressedUrl.length * 3) / 4 / 1024);
+              const newPhoto: UploadedPhoto = {
+                id: `img-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+                name: file.name,
+                size: `${kbSize} KB`,
+                url: compressedUrl,
+              };
+              setEvidenceImages((prev) => [...prev, newPhoto].slice(0, 3));
+            }
           };
-          setEvidenceImages((prev) => [...prev, newPhoto].slice(0, 3));
+          img.src = event.target.result as string;
         }
       };
       reader.readAsDataURL(file);
@@ -114,6 +141,12 @@ export const CreateRequestPage: React.FC = () => {
     setEvidenceImages((prev) => prev.filter((p) => p.id !== id));
     setUploadError(null);
   };
+
+  useEffect(() => {
+    if (user?.phoneNumber && !contactPhone) {
+      setContactPhone(user.phoneNumber);
+    }
+  }, [user]);
 
   useEffect(() => {
     async function loadEvents() {
@@ -285,6 +318,9 @@ export const CreateRequestPage: React.FC = () => {
 
     try {
       const created = await api.createRequest({
+        citizenId: user?.id,
+        citizenName: user?.fullName,
+        citizenEmail: user?.email,
         crisisEventId: crisisEventId || undefined,
         category,
         title,
@@ -295,7 +331,7 @@ export const CreateRequestPage: React.FC = () => {
         address,
         latitude: Number(latitude),
         longitude: Number(longitude),
-        contactPhone: contactPhone.trim() || undefined,
+        contactPhone: contactPhone.trim() || user?.phoneNumber || undefined,
         evidenceImages: evidenceImages.map((img) => img.url),
       });
 

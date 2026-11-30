@@ -97,6 +97,7 @@ export interface AssistanceRequest {
   citizenId: string;
   citizenName: string;
   citizenPhone?: string;
+  citizenEmail?: string;
   location?: string;
   peopleCount?: number;
   crisisEventId?: string;
@@ -116,6 +117,12 @@ export interface AssistanceRequest {
   updatedAt?: string;
   statusHistory: RequestStatusHistory[];
   latestRecommendation?: AIRecommendation;
+  citizenFeedback?: {
+    rating: number;
+    tags: string[];
+    comments?: string;
+  };
+  evidenceImages?: string[];
 }
 
 export interface CrisisEvent {
