@@ -204,6 +204,42 @@ using (var scope = app.Services.CreateScope())
             citizen.IsActive = true;
         }
 
+        // 4. Seed all remaining Demo / Operational Accounts so all Quick Access cards work on live Backend
+        var allDemoRoles = new (string email, string name, UserRole role)[]
+        {
+            ("casemanager@sahaya.org", "Incident Case Manager", UserRole.CaseManager),
+            ("logistics@sahaya.org", "Resource Logistics Manager", UserRole.LogisticsManager),
+            ("shelteradmin@sahaya.org", "Shelter Administrator", UserRole.ShelterAdmin),
+            ("volunteercoord@sahaya.org", "Volunteer Coordinator", UserRole.VolunteerCoordinator),
+            ("volunteer@sahaya.org", "Field Volunteer", UserRole.Volunteer),
+            ("donor@sahaya.org", "International Donor Officer", UserRole.Donor),
+            ("partner@sahaya.org", "Partner Organisation Officer", UserRole.PartnerOfficer)
+        };
+
+        foreach (var d in allDemoRoles)
+        {
+            var existing = db.Users.FirstOrDefault(u => u.Email == d.email);
+            if (existing == null)
+            {
+                db.Users.Add(new User
+                {
+                    Id = Guid.NewGuid(),
+                    Email = d.email,
+                    FullName = d.name,
+                    PasswordHash = BCrypt.Net.BCrypt.HashPassword("Admin@123"),
+                    PhoneNumber = "+94 11 267 9999",
+                    Role = d.role,
+                    IsActive = true,
+                    CreatedAtUtc = DateTime.UtcNow
+                });
+            }
+            else
+            {
+                existing.PasswordHash = BCrypt.Net.BCrypt.HashPassword("Admin@123");
+                existing.IsActive = true;
+            }
+        }
+
         db.SaveChanges();
     }
     catch (Exception ex)
