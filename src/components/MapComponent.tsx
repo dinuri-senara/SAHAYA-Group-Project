@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, useMapEvents, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, Circle, useMapEvents, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { CrisisEvent, Shelter, AssistanceRequest } from '../types';
@@ -52,6 +52,7 @@ interface MapProps {
   selectedLocation?: [number, number] | null;
   onLocationSelect?: (lat: number, lon: number) => void;
   height?: string;
+  scrollWheelZoom?: boolean;
 }
 
 function LocationPicker({ onSelect }: { onSelect?: (lat: number, lon: number) => void }) {
@@ -68,7 +69,7 @@ function LocationPicker({ onSelect }: { onSelect?: (lat: number, lon: number) =>
 function ChangeView({ center, zoom }: { center: [number, number]; zoom: number }) {
   const map = useMap();
   useEffect(() => {
-    map.setView(center, zoom);
+    map.flyTo(center, zoom, { duration: 1.2 });
   }, [center, zoom, map]);
   return null;
 }
@@ -82,13 +83,14 @@ export const MapComponent: React.FC<MapProps> = ({
   selectedLocation,
   onLocationSelect,
   height = '450px',
+  scrollWheelZoom = true,
 }) => {
   return (
-    <div style={{ height }} className="w-full rounded-2xl overflow-hidden border border-slate-200 shadow-xs relative z-0 isolate">
+    <div style={{ height }} className="w-full rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-xs relative z-0 isolate">
       <MapContainer
         center={center}
         zoom={zoom}
-        scrollWheelZoom={false}
+        scrollWheelZoom={scrollWheelZoom}
         className="w-full h-full"
       >
         <ChangeView center={center} zoom={zoom} />
@@ -99,18 +101,31 @@ export const MapComponent: React.FC<MapProps> = ({
 
         {onLocationSelect && <LocationPicker onSelect={onLocationSelect} />}
 
-        {/* Selected Location Marker */}
+        {/* Selected Location Marker & Focus Circle */}
         {selectedLocation && (
-          <Marker position={selectedLocation} icon={pickedIcon}>
-            <Popup>
-              <div className="p-1">
-                <p className="font-bold text-xs text-blue-600">Selected Coordinate</p>
-                <p className="text-[11px] text-slate-600">
-                  Lat: {selectedLocation[0]}, Lon: {selectedLocation[1]}
-                </p>
-              </div>
-            </Popup>
-          </Marker>
+          <>
+            <Circle
+              center={selectedLocation}
+              radius={1000}
+              pathOptions={{
+                color: '#2563EB',
+                fillColor: '#3B82F6',
+                fillOpacity: 0.22,
+                weight: 2,
+                dashArray: '5, 5',
+              }}
+            />
+            <Marker position={selectedLocation} icon={pickedIcon}>
+              <Popup>
+                <div className="p-1">
+                  <p className="font-bold text-xs text-blue-600">Target Focus Location</p>
+                  <p className="text-[11px] text-slate-600 font-mono mt-0.5">
+                    {selectedLocation[0].toFixed(4)}° N, {selectedLocation[1].toFixed(4)}° E
+                  </p>
+                </div>
+              </Popup>
+            </Marker>
+          </>
         )}
 
         {/* Crisis Incidents */}
@@ -128,7 +143,10 @@ export const MapComponent: React.FC<MapProps> = ({
                 </div>
                 <h4 className="font-bold text-xs text-slate-900">{inc.title}</h4>
                 <p className="text-[11px] text-slate-600 mt-1 line-clamp-2">{inc.description}</p>
-                <p className="text-[10px] text-slate-400 mt-1">Location: {inc.location}</p>
+                <p className="text-[10px] text-slate-500 mt-1">📍 {inc.location}</p>
+                <p className="text-[10px] text-slate-400 font-mono">
+                  GPS: {inc.latitude.toFixed(4)}° N, {inc.longitude.toFixed(4)}° E (Radius: {inc.radiusKm || 10}km)
+                </p>
               </div>
             </Popup>
           </Marker>
@@ -148,8 +166,11 @@ export const MapComponent: React.FC<MapProps> = ({
                   </span>
                 </div>
                 <h4 className="font-bold text-xs text-slate-900">{s.name}</h4>
-                <p className="text-[11px] text-slate-600 mt-0.5">{s.address}</p>
-                <p className="text-[10px] text-teal-700 mt-1 font-semibold">Contact: {s.contactPhone}</p>
+                <p className="text-[11px] text-slate-600 mt-0.5">📍 {s.address}</p>
+                <p className="text-[10px] text-slate-400 font-mono">
+                  GPS: {s.latitude.toFixed(4)}° N, {s.longitude.toFixed(4)}° E
+                </p>
+                <p className="text-[10px] text-teal-700 mt-1 font-semibold">📞 Contact: {s.contactPhone}</p>
               </div>
             </Popup>
           </Marker>
@@ -170,7 +191,13 @@ export const MapComponent: React.FC<MapProps> = ({
                 </div>
                 <h4 className="font-bold text-xs text-slate-900">{r.title}</h4>
                 <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{r.description}</p>
-                <p className="text-[10px] text-slate-500 mt-1">{r.affectedCount} affected people</p>
+                <p className="text-[10px] text-slate-500 mt-1">📍 {r.location || r.address}</p>
+                <p className="text-[10px] text-slate-400 font-mono">
+                  GPS: {r.latitude.toFixed(4)}° N, {r.longitude.toFixed(4)}° E
+                </p>
+                <p className="text-[10px] text-amber-800 mt-0.5 font-semibold">
+                  👥 {r.affectedCount || r.peopleCount} affected individuals
+                </p>
               </div>
             </Popup>
           </Marker>
