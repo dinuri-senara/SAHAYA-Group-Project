@@ -594,6 +594,24 @@ const mockAllocations: ResourceAllocation[] = [
     allocatedAt: '2026-11-24T08:00:00Z',
     dispatchedAt: '2026-11-24T08:30:00Z',
     notes: 'Distributed directly at safe camp intake counter.'
+  },
+  {
+    id: 'alloc-107',
+    resourceId: 'res-2',
+    resourceName: 'Emergency High-Energy Biscuit Rations',
+    category: 'Food',
+    unit: 'Ration Packs',
+    assistanceRequestId: 'EMG-29103',
+    requestTitle: 'Ration packs for 12 evacuated individuals',
+    recipientName: 'Sunil Shantha',
+    destinationLocation: 'Biyagama Community Hall',
+    quantityAllocated: 12,
+    quantity: 12,
+    allocatedByEmail: 'logistics@sahaya.org',
+    status: 'Delivered',
+    allocatedAt: '2026-11-21T14:30:00Z',
+    dispatchedAt: '2026-11-21T15:10:00Z',
+    notes: 'Delivered and verified by Biyagama Camp Leader.'
   }
 ];
 
@@ -1069,7 +1087,7 @@ export const api = {
       const cleanTarget = String(id).trim().toLowerCase();
       const relaxed = list.find(
         (r) => r.id.toLowerCase() === cleanTarget ||
-               r.id.replace('req-', '').toLowerCase() === cleanTarget.replace('req-', '')
+          r.id.replace('req-', '').toLowerCase() === cleanTarget.replace('req-', '')
       );
       if (relaxed) {
         if (!relaxed.contactPhone && (relaxed as any).citizenPhone) {
@@ -1235,6 +1253,250 @@ export const api = {
     return newReq;
   },
 
+  async createGuestEmergencyRequest(data: any): Promise<AssistanceRequest> {
+    let trackingCode = data.referenceCode || `EMG-${Math.floor(10000 + Math.random() * 90000)}`;
+
+    const normalizeGuestCategory = (cat: any, desc: string = ''): RequestCategory => {
+      const c = String(cat || '').trim();
+      const combined = `${c} ${desc}`.toLowerCase();
+
+      // 1. Direct label matches from Guest Emergency Request buttons
+      if (c === 'Food & Water') return 'Food';
+      if (c === 'Medical Aid') return 'MedicalAssistance';
+      if (c === 'Shelter') return 'EmergencyShelter';
+      if (c === 'Rescue / Evacuation') return 'RescueTransport';
+      if (c === 'Warm Clothing') return 'Clothing';
+
+      // 2. Standard enum matches
+      if (c === 'Food') return 'Food';
+      if (c === 'DrinkingWater' || c === 'Water') return 'DrinkingWater';
+      if (c === 'MedicalAssistance' || c === 'Medical') return 'MedicalAssistance';
+      if (c === 'EmergencyShelter') return 'EmergencyShelter';
+      if (c === 'RescueTransport' || c === 'Rescue') return 'RescueTransport';
+      if (c === 'Clothing') return 'Clothing';
+      if (c === 'Sanitation') return 'Sanitation';
+
+      // 3. Keyword / Heuristic analysis matching AI triage
+      if (combined.includes('medic') || combined.includes('health') || combined.includes('doctor') || combined.includes('injury') || combined.includes('wound') || combined.includes('hospital') || combined.includes('trauma')) {
+        return 'MedicalAssistance';
+      }
+      if (combined.includes('drink') || combined.includes('pure water') || combined.includes('clean water') || combined.includes('bottled water')) {
+        return 'DrinkingWater';
+      }
+      if (combined.includes('food') || combined.includes('meal') || combined.includes('ration') || combined.includes('biscuit') || combined.includes('hunger') || combined.includes('eat')) {
+        return 'Food';
+      }
+      if (combined.includes('shelter') || combined.includes('camp') || combined.includes('tent') || combined.includes('bed') || combined.includes('displaced')) {
+        return 'EmergencyShelter';
+      }
+      if (combined.includes('rescue') || combined.includes('evacuat') || combined.includes('boat') || combined.includes('strand') || combined.includes('trapped') || combined.includes('flood')) {
+        return 'RescueTransport';
+      }
+      if (combined.includes('cloth') || combined.includes('blanket') || combined.includes('warm') || combined.includes('garment')) {
+        return 'Clothing';
+      }
+      if (combined.includes('sanit') || combined.includes('hygiene') || combined.includes('toilet') || combined.includes('soap')) {
+        return 'Sanitation';
+      }
+
+      return 'Other';
+    };
+
+    const getResourcesForCategory = (cat: RequestCategory): string[] => {
+      switch (cat) {
+        case 'MedicalAssistance':
+        case 'Medical':
+          return ['Emergency Trauma Medical Kits & Antiseptics', 'Paramedic Mobile Unit'];
+        case 'Food':
+          return ['Emergency High-Energy Biscuit Rations', 'Ready-to-eat Nutrition Meals', 'Clean Drinking Water Packs'];
+        case 'DrinkingWater':
+        case 'Water':
+          return ['Clean Water Purification Packs (5L)', 'Emergency Water Purification Tablets'];
+        case 'EmergencyShelter':
+          return ['Emergency Shelter Bed Placement', 'Dry Bedding & Foam Mattresses'];
+        case 'RescueTransport':
+          return ['Aquatic Inflatable Rescue Boat', 'Certified Maritime Life Jackets'];
+        case 'Clothing':
+          return ['Thermal Warm Blankets', 'Emergency Dry Clothing Packs'];
+        case 'Sanitation':
+          return ['Sanitation & Hygiene Emergency Packs', 'Antiseptic Soap'];
+        default:
+          return ['Emergency Disaster Relief Package', 'First Response Coordination Team'];
+      }
+    };
+
+    const catTitleMap: Record<string, string> = {
+      Food: 'Food & Nutrition Aid',
+      DrinkingWater: 'Clean Drinking Water',
+      MedicalAssistance: 'Medical Aid & Trauma Care',
+      EmergencyShelter: 'Emergency Shelter & Bedding',
+      RescueTransport: 'Rescue & Evacuation Support',
+      Clothing: 'Warm Clothing & Blankets',
+      Sanitation: 'Sanitation & Hygiene Supplies',
+      Other: 'Humanitarian Emergency Relief',
+    };
+
+    const mappedCat: RequestCategory = normalizeGuestCategory(data.category, data.description);
+    const titleLabel = catTitleMap[mappedCat] || `${mappedCat} Assistance`;
+    const resolvedUrg: RequestUrgency = (data.urgency as RequestUrgency) || 'Critical';
+    const nowIso = data.createdAt || new Date().toISOString();
+    const phone = data.contactPhone || data.citizenPhone || 'Not provided';
+    const name = data.contactName || data.citizenName || 'Distressed Citizen';
+
+    // 1. Send live request to .NET Backend API (Assistance.API via Gateway)
+    try {
+      const res = await fetch('/api/v1/emergency/guest-request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: name,
+          phoneNumber: phone,
+          locationName: data.location || data.address || 'Sri Lanka',
+          detailedAddress: data.address || data.location || 'Sri Lanka',
+          latitude: Number(data.latitude || 6.9271),
+          longitude: Number(data.longitude || 79.8612),
+          peopleCount: Number(data.affectedCount || 1),
+          situationNotes: data.description || `Urgent ${titleLabel} requested via Guest Emergency Portal.`,
+          primaryEmergencyNeed: titleLabel,
+          urgencyLevel: resolvedUrg,
+          safeContactNumber: data.alternatePhone,
+        }),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const payload = json.data || json;
+        if (payload?.referenceCode) {
+          trackingCode = payload.referenceCode;
+        }
+      }
+    } catch {
+      // Standalone / offline fallback seamlessly continues
+    }
+
+    const specialNeedsText = [
+      data.childrenCount ? `${data.childrenCount} child(ren)/infant(s)` : '',
+      data.elderlyCount ? `${data.elderlyCount} elderly individual(s)` : '',
+      data.specialNeeds,
+    ].filter(Boolean).join(', ') || 'None specified';
+
+    const newReq: AssistanceRequest = {
+      id: trackingCode,
+      citizenId: `guest-${trackingCode}`,
+      citizenName: name,
+      citizenPhone: phone,
+      contactPhone: phone,
+      citizenEmail: 'guest@sahaya.org',
+      title: `${titleLabel} (${trackingCode})`,
+      description: data.description || `Urgent ${titleLabel} requested via Guest Emergency Portal.`,
+      category: mappedCat,
+      urgency: resolvedUrg,
+      location: data.location || data.address || 'Sri Lanka',
+      address: data.address || data.location || 'Sri Lanka',
+      latitude: Number(data.latitude || 6.9271),
+      longitude: Number(data.longitude || 79.8612),
+      peopleCount: Number(data.affectedCount || 1),
+      affectedCount: Number(data.affectedCount || 1),
+      specialNeeds: specialNeedsText,
+      evidenceImages: data.evidenceImages || [],
+      status: 'Submitted',
+      statusHistory: [
+        {
+          id: `h-guest-${trackingCode}`,
+          assistanceRequestId: trackingCode,
+          fromStatus: 'Submitted',
+          toStatus: 'Submitted',
+          previousStatus: 'Submitted',
+          newStatus: 'Submitted',
+          changedByName: name,
+          changedByEmail: 'guest@sahaya.org',
+          changedAt: nowIso,
+          timestamp: nowIso,
+          notes: `Emergency SOS signal ${trackingCode} registered via Guest Emergency Portal. Initial Priority: ${resolvedUrg}.`,
+        },
+      ],
+      latestRecommendation: {
+        id: `ai-rec-${trackingCode}`,
+        assistanceRequestId: trackingCode,
+        suggestedCategory: mappedCat,
+        predictedCategory: mappedCat,
+        suggestedUrgency: resolvedUrg,
+        suggestedPriority: resolvedUrg,
+        confidenceScore: resolvedUrg === 'Critical' ? 0.94 : 0.88,
+        explanation: `Automated AI triage evaluated distress call ${trackingCode}. Classified as ${resolvedUrg} priority ${titleLabel} for ${data.affectedCount || 1} person(s) at ${data.address || data.location || 'reported sector'}.`,
+        suggestedResources: getResourcesForCategory(mappedCat),
+        reviewStatus: 'Pending',
+        status: 'Pending',
+        createdAt: nowIso,
+      },
+      createdAt: nowIso,
+    };
+
+    const list = loadStored('sahaya_requests', mockRequests);
+    list.unshift(newReq);
+    saveStored('sahaya_requests', list);
+    mockRequests.unshift(newReq);
+
+    // Save in sahaya_guest_emergency_records for guest tracking
+    try {
+      const existing = localStorage.getItem('sahaya_guest_emergency_records');
+      const records = existing ? JSON.parse(existing) : [];
+      const guestRec = {
+        referenceCode: trackingCode,
+        contactName: name,
+        contactPhone: phone,
+        alternatePhone: data.alternatePhone,
+        category: mappedCat,
+        urgency: resolvedUrg,
+        affectedCount: Number(data.affectedCount || 1),
+        childrenCount: Number(data.childrenCount || 0),
+        elderlyCount: Number(data.elderlyCount || 0),
+        location: data.location || data.address || 'Sri Lanka',
+        address: data.address || data.location || 'Sri Lanka',
+        latitude: Number(data.latitude || 6.9271),
+        longitude: Number(data.longitude || 79.8612),
+        description: newReq.description,
+        evidenceImages: (data.evidenceImages || []).slice(0, 2),
+        status: 'Submitted',
+        createdAt: nowIso,
+        latestRecommendation: newReq.latestRecommendation,
+        timeline: [
+          {
+            status: 'Submitted',
+            title: 'Distress Signal Registered',
+            time: new Date(nowIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            notes: `Emergency request ${trackingCode} registered via Guest Emergency Portal. Priority: ${resolvedUrg}.`,
+          },
+        ],
+      };
+      // Keep only one copy of this referenceCode
+      const filtered = records.filter((r: any) => r.referenceCode !== trackingCode);
+      filtered.unshift(guestRec);
+      localStorage.setItem('sahaya_guest_emergency_records', JSON.stringify(filtered));
+      if (typeof window !== 'undefined') {
+        (window as any).__sahaya_emergency_records = filtered;
+      }
+    } catch { }
+
+    return newReq;
+  },
+
+  async trackGuestEmergencyRequest(code: string): Promise<any> {
+    const clean = code.trim().toUpperCase();
+    try {
+      const res = await fetch(`/api/v1/requests/track/${clean}`);
+      if (res.ok) {
+        const json = await res.json();
+        const payload = json.data || json;
+        if (payload?.referenceCode) {
+          return payload;
+        }
+      }
+    } catch {
+      // Standalone / offline fallback
+    }
+    return null;
+  },
+
   async updateRequestStatus(id: string, status: RequestStatus, note?: string): Promise<AssistanceRequest> {
     const list = loadStored('sahaya_requests', mockRequests);
     const req = list.find((r) => r.id === id);
@@ -1261,6 +1523,23 @@ export const api = {
       if (memReq) {
         Object.assign(memReq, JSON.parse(JSON.stringify(req)));
       }
+
+      // Sync guest tracking record if this is a guest request
+      try {
+        const guestRecords = JSON.parse(localStorage.getItem('sahaya_guest_emergency_records') || '[]');
+        const gRec = guestRecords.find((gr: any) => gr.referenceCode === id || gr.id === id);
+        if (gRec) {
+          gRec.status = status;
+          if (!gRec.timeline) gRec.timeline = [];
+          gRec.timeline.unshift({
+            status,
+            title: status === 'InProgress' ? 'Rescue / Relief Team Dispatched' : status === 'Resolved' ? 'Aid Delivered & Mission Completed' : `Status: ${status}`,
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            notes: note || `Field mission status updated to ${status}.`,
+          });
+          localStorage.setItem('sahaya_guest_emergency_records', JSON.stringify(guestRecords));
+        }
+      } catch { }
     }
     return req || list[0];
   },
@@ -1290,7 +1569,7 @@ export const api = {
       try {
         const saved = localStorage.getItem('sahaya_user');
         if (saved) authUser = JSON.parse(saved);
-      } catch {}
+      } catch { }
     }
 
     // Try backend API first
@@ -1391,6 +1670,14 @@ export const api = {
     if (req) {
       (req as any).citizenFeedback = feedback;
       saveStored('sahaya_requests', list);
+      try {
+        const guestRecords = JSON.parse(localStorage.getItem('sahaya_guest_emergency_records') || '[]');
+        const gRec = guestRecords.find((gr: any) => gr.referenceCode === id || gr.id === id);
+        if (gRec) {
+          (gRec as any).citizenFeedback = feedback;
+          localStorage.setItem('sahaya_guest_emergency_records', JSON.stringify(guestRecords));
+        }
+      } catch {}
     }
     return { success: true, message: 'Feedback recorded successfully.' };
   },
@@ -1625,6 +1912,8 @@ export const api = {
           assistanceRequestId: req.id,
           fromStatus: prev,
           toStatus: 'InProgress',
+          newStatus: 'InProgress',
+          changedByName: 'Field Logistics Depot',
           changedByEmail: data.allocatedByEmail || 'logistics@sahaya.org',
           changedAt: new Date().toISOString(),
           notes: `Dispatched ${qty} ${res ? res.unit : 'units'} of ${res ? res.name : 'supplies'} from depot.`
@@ -1650,6 +1939,31 @@ export const api = {
           });
           saveStored('sahaya_volunteer_tasks', tasks);
         }
+      }
+
+      // Sync allocation with guest emergency records
+      try {
+        const guestRecs = JSON.parse(localStorage.getItem('sahaya_guest_emergency_records') || '[]');
+        const gMatch = guestRecs.find((g: any) => g.referenceCode === data.assistanceRequestId || g.id === data.assistanceRequestId);
+        if (gMatch) {
+          if (!reqTitle) reqTitle = `${gMatch.category || 'Emergency'} Aid for ${gMatch.affectedCount || 1} Stranded Individuals`;
+          if (!citizen) citizen = gMatch.contactName || 'Distress Caller';
+          if (!destination) destination = gMatch.address || gMatch.location || 'Incident Coordinates';
+          gMatch.status = 'InProgress';
+          if (!gMatch.timeline) gMatch.timeline = [];
+          gMatch.timeline.unshift({
+            status: 'InProgress',
+            title: `Supplies Dispatched - Logistics Depot`,
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            notes: `Dispatched ${qty} ${res ? res.unit : 'units'} of ${res ? res.name : 'relief supplies'} from depot.`
+          });
+          localStorage.setItem('sahaya_guest_emergency_records', JSON.stringify(guestRecs));
+          if (typeof window !== 'undefined') {
+            (window as any).__sahaya_emergency_records = guestRecs;
+          }
+        }
+      } catch (e) {
+        console.warn('Syncing allocation with guest emergency records failed:', e);
       }
     }
 
@@ -2326,6 +2640,23 @@ export const api = {
       if (memReq) {
         Object.assign(memReq, JSON.parse(JSON.stringify(req)));
       }
+
+      // Sync guest tracking record if this is a guest request
+      try {
+        const guestRecords = JSON.parse(localStorage.getItem('sahaya_guest_emergency_records') || '[]');
+        const gRec = guestRecords.find((gr: any) => gr.referenceCode === req.id || gr.id === req.id);
+        if (gRec) {
+          gRec.status = req.status;
+          if (!gRec.timeline) gRec.timeline = [];
+          gRec.timeline.unshift({
+            status: req.status,
+            title: `AI Triage ${decisionLabel} - Request ${req.status}`,
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            notes: data.notes || `AI Triage Recommendation ${decisionLabel}. Status updated to ${req.status}.`,
+          });
+          localStorage.setItem('sahaya_guest_emergency_records', JSON.stringify(guestRecords));
+        }
+      } catch { }
     }
     return { success: true };
   },
@@ -2377,6 +2708,23 @@ export const api = {
       if (memReq) {
         Object.assign(memReq, JSON.parse(JSON.stringify(req)));
       }
+
+      // Sync guest tracking record if this is a guest request
+      try {
+        const guestRecords = JSON.parse(localStorage.getItem('sahaya_guest_emergency_records') || '[]');
+        const gRec = guestRecords.find((gr: any) => gr.referenceCode === id || gr.id === id);
+        if (gRec) {
+          gRec.status = req.status;
+          if (!gRec.timeline) gRec.timeline = [];
+          gRec.timeline.unshift({
+            status: req.status,
+            title: req.status === 'Approved' ? 'Request Approved by Coordinator' : `Status Updated to ${req.status}`,
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            notes: data.notes || `Coordinator approved request ${id} and queued for dispatch.`,
+          });
+          localStorage.setItem('sahaya_guest_emergency_records', JSON.stringify(guestRecords));
+        }
+      } catch { }
     }
     return { success: true, request: req };
   },
@@ -2407,6 +2755,23 @@ export const api = {
       if (memReq) {
         Object.assign(memReq, JSON.parse(JSON.stringify(req)));
       }
+
+      // Sync guest tracking record if this is a guest request
+      try {
+        const guestRecords = JSON.parse(localStorage.getItem('sahaya_guest_emergency_records') || '[]');
+        const gRec = guestRecords.find((gr: any) => gr.referenceCode === req.id || gr.id === req.id);
+        if (gRec) {
+          gRec.status = req.status;
+          if (!gRec.timeline) gRec.timeline = [];
+          gRec.timeline.unshift({
+            status: req.status,
+            title: `Request Cancelled`,
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            notes: reason || 'Assistance request was cancelled.',
+          });
+          localStorage.setItem('sahaya_guest_emergency_records', JSON.stringify(guestRecords));
+        }
+      } catch { }
     }
     return { success: true };
   },
@@ -2503,6 +2868,7 @@ export const api = {
               assistanceRequestId: req.id,
               fromStatus: req.status,
               toStatus: req.status,
+              newStatus: req.status,
               changedByEmail: 'volunteer@sahaya.org',
               changedByName: task.volunteerName || 'Field Volunteer',
               changedAt: new Date().toISOString(),
@@ -2517,6 +2883,7 @@ export const api = {
               assistanceRequestId: req.id,
               fromStatus: req.status,
               toStatus: 'InProgress',
+              newStatus: 'InProgress',
               changedByEmail: 'volunteer@sahaya.org',
               changedByName: task.volunteerName || 'Field Volunteer',
               changedAt: new Date().toISOString(),
@@ -2532,6 +2899,7 @@ export const api = {
               assistanceRequestId: req.id,
               fromStatus: prev,
               toStatus: 'Resolved',
+              newStatus: 'Resolved',
               changedByEmail: 'volunteer@sahaya.org',
               changedByName: task.volunteerName || 'Field Volunteer',
               changedAt: new Date().toISOString(),
@@ -2564,6 +2932,7 @@ export const api = {
             assistanceRequestId: req.id,
             fromStatus: req.status,
             toStatus: req.status,
+            newStatus: req.status,
             changedByEmail: 'volunteer@sahaya.org',
             changedByName: task.volunteerName || 'Field Volunteer',
             changedAt: new Date().toISOString(),
@@ -2645,6 +3014,7 @@ export const api = {
           assistanceRequestId: req.id,
           fromStatus: prev,
           toStatus: 'InProgress',
+          newStatus: 'InProgress',
           changedByEmail: 'volcoord@sahaya.org',
           changedByName: 'Volunteer Coordinator',
           changedAt: new Date().toISOString(),

@@ -33,6 +33,8 @@ import {
 } from 'lucide-react';
 import { SahayaLogo } from '../components/SahayaLogo';
 import { MapComponent } from '../components/MapComponent';
+import { api } from '../services/api';
+import { AIRecommendation } from '../types';
 
 interface UploadedPhoto {
   id: string;
@@ -57,8 +59,14 @@ export interface GuestEmergencyRecord {
   longitude: number;
   description: string;
   evidenceImages: string[];
-  status: 'Submitted' | 'UnderReview' | 'Dispatched' | 'Delivered';
+  status: 'Submitted' | 'UnderReview' | 'Dispatched' | 'Delivered' | 'Approved' | 'InProgress' | 'Assigned' | 'Resolved' | 'Rejected' | 'Cancelled';
   createdAt: string;
+  latestRecommendation?: AIRecommendation;
+  citizenFeedback?: {
+    rating: number;
+    tags: string[];
+    comments: string;
+  };
   timeline: {
     status: string;
     title: string;
@@ -270,7 +278,7 @@ export const GuestEmergencyRequestPage: React.FC = () => {
   };
 
   // Final Submission
-  const handleFinalSubmit = () => {
+  const handleFinalSubmit = async () => {
     setSubmitting(true);
     setErrorMessage(null);
 
@@ -305,58 +313,27 @@ export const GuestEmergencyRequestPage: React.FC = () => {
       ],
     };
 
-    // Save in window memory fallback
+    try {
+      const createdReq = await api.createGuestEmergencyRequest(newRecord);
+      if (createdReq?.id) {
+        newRecord.referenceCode = createdReq.id;
+      }
+    } catch (e) {
+      console.warn('Guest emergency submission error:', e);
+    }
+
     if (typeof window !== 'undefined') {
       (window as any).__sahaya_emergency_records = [
         newRecord,
         ...((window as any).__sahaya_emergency_records || []),
       ];
-
-      // Also sync to sahaya_requests in localStorage so Shelter Admin / Coordinators see it
-      try {
-        const existingReqs = JSON.parse(localStorage.getItem('sahaya_requests') || '[]');
-        const mappedReq = {
-          id: trackingCode,
-          citizenId: 'guest',
-          citizenName: newRecord.contactName,
-          citizenPhone: newRecord.contactPhone,
-          title: `${newRecord.category} (${trackingCode})`,
-          description: newRecord.description,
-          category: newRecord.category.toLowerCase().includes('shelter') ? 'EmergencyShelter' : newRecord.category,
-          urgency: newRecord.urgency,
-          location: newRecord.location,
-          address: newRecord.address,
-          latitude: newRecord.latitude,
-          longitude: newRecord.longitude,
-          peopleCount: newRecord.affectedCount,
-          affectedCount: newRecord.affectedCount,
-          status: 'Submitted',
-          statusHistory: [],
-          createdAt: newRecord.createdAt,
-        };
-        localStorage.setItem('sahaya_requests', JSON.stringify([mappedReq, ...existingReqs]));
-      } catch {}
-    }
-
-    // Save in localStorage
-    try {
-      const existing = localStorage.getItem('sahaya_guest_emergency_records');
-      const records = existing ? JSON.parse(existing) : [];
-      const safeRecord = {
-        ...newRecord,
-        evidenceImages: (newRecord.evidenceImages || []).slice(0, 2),
-      };
-      records.unshift(safeRecord);
-      localStorage.setItem('sahaya_guest_emergency_records', JSON.stringify(records));
-    } catch (e) {
-      console.warn('Storage save error', e);
     }
 
     setTimeout(() => {
       setSubmitting(false);
       setSubmittedRecord(newRecord);
       window.scrollTo({ top: 0, behavior: 'smooth' });
-    }, 600);
+    }, 400);
   };
 
   const copyReferenceCode = () => {
@@ -441,22 +418,20 @@ export const GuestEmergencyRequestPage: React.FC = () => {
               return (
                 <div
                   key={s.num}
-                  className={`p-3 rounded-xl border transition-all flex items-center gap-3 relative ${
-                    isActive
-                      ? 'border-emerald-500 bg-emerald-50/40 shadow-xs'
-                      : isPassed
+                  className={`p-3 rounded-xl border transition-all flex items-center gap-3 relative ${isActive
+                    ? 'border-emerald-500 bg-emerald-50/40 shadow-xs'
+                    : isPassed
                       ? 'border-slate-200 bg-slate-50/60'
                       : 'border-transparent text-slate-400'
-                  }`}
+                    }`}
                 >
                   <div
-                    className={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${
-                      isActive
-                        ? 'bg-emerald-600 text-white shadow-xs'
-                        : isPassed
+                    className={`w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${isActive
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : isPassed
                         ? 'bg-emerald-100 text-emerald-800'
                         : 'bg-slate-200 text-slate-600'
-                    }`}
+                      }`}
                   >
                     {isPassed ? <Check className="w-3.5 h-3.5" /> : s.num}
                   </div>
@@ -573,11 +548,10 @@ export const GuestEmergencyRequestPage: React.FC = () => {
                               key={cat.id}
                               type="button"
                               onClick={() => setCategory(cat.id)}
-                              className={`p-3 rounded-xl border text-center transition cursor-pointer flex flex-col items-center justify-center relative min-h-[82px] ${
-                                isSelected
-                                  ? 'border-emerald-500 bg-emerald-50/40 text-emerald-950 font-bold shadow-2xs'
-                                  : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                              }`}
+                              className={`p-3 rounded-xl border text-center transition cursor-pointer flex flex-col items-center justify-center relative min-h-[82px] ${isSelected
+                                ? 'border-emerald-500 bg-emerald-50/40 text-emerald-950 font-bold shadow-2xs'
+                                : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                                }`}
                             >
                               {isSelected && (
                                 <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-emerald-600 text-white flex items-center justify-center text-[10px]">
@@ -585,15 +559,14 @@ export const GuestEmergencyRequestPage: React.FC = () => {
                                 </span>
                               )}
                               <Icon
-                                className={`w-5 h-5 mb-1.5 ${
-                                  isSelected
-                                    ? 'text-emerald-700'
-                                    : cat.id === 'Medical Aid'
+                                className={`w-5 h-5 mb-1.5 ${isSelected
+                                  ? 'text-emerald-700'
+                                  : cat.id === 'Medical Aid'
                                     ? 'text-rose-600'
                                     : cat.id === 'Rescue / Evacuation'
-                                    ? 'text-red-500'
-                                    : 'text-slate-600'
-                                }`}
+                                      ? 'text-red-500'
+                                      : 'text-slate-600'
+                                  }`}
                               />
                               <span className="text-[11px] font-bold leading-tight">{cat.label}</span>
                             </button>
@@ -661,11 +634,10 @@ export const GuestEmergencyRequestPage: React.FC = () => {
                               key={u.id}
                               type="button"
                               onClick={() => setUrgency(u.id as any)}
-                              className={`p-3 rounded-xl text-left border transition cursor-pointer ${
-                                isSelected
-                                  ? 'border-emerald-600 bg-emerald-50/70 ring-2 ring-emerald-500/20'
-                                  : 'border-slate-200 bg-white hover:border-slate-300'
-                              }`}
+                              className={`p-3 rounded-xl text-left border transition cursor-pointer ${isSelected
+                                ? 'border-emerald-600 bg-emerald-50/70 ring-2 ring-emerald-500/20'
+                                : 'border-slate-200 bg-white hover:border-slate-300'
+                                }`}
                             >
                               <p className={`text-xs font-extrabold uppercase ${u.id === 'Critical' ? 'text-rose-700' : 'text-slate-900'}`}>
                                 {u.name}

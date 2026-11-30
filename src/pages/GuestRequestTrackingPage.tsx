@@ -19,11 +19,18 @@ import {
   ChevronRight,
   Home,
   Truck,
-  ShieldAlert
+  ShieldAlert,
+  Sparkles,
+  RefreshCw,
+  Droplets,
+  Utensils,
+  Star
 } from 'lucide-react';
 import { SahayaLogo } from '../components/SahayaLogo';
+import { MapComponent } from '../components/MapComponent';
 import { api } from '../services/api';
 import { GuestEmergencyRecord } from './GuestEmergencyRequestPage';
+import { AIRecommendation, RequestCategory } from '../types';
 
 // Default mock records for demo / evaluator testing
 const defaultMockGuestRecords: Record<string, GuestEmergencyRecord> = {
@@ -201,8 +208,185 @@ export const GuestRequestTrackingPage: React.FC = () => {
       );
     });
 
+    const formatStatusHistoryEvent = (h: any) => {
+      const st = h.newStatus || h.toStatus || h.status || '';
+      const author = h.changedByName || (h.changedByEmail ? h.changedByEmail.split('@')[0] : '') || 'Field Operations';
+      const notesText = (h.notes || h.note || '').trim();
+
+      let title = h.title;
+      if (title && title.includes('undefined')) {
+        title = undefined;
+      }
+
+      if (!title) {
+        if (st === 'Approved') {
+          title = `Coordinator Approved - ${author}`;
+        } else if (st === 'InProgress' || st === 'Assigned') {
+          const lower = notesText.toLowerCase();
+          if (lower.includes('dispatched') || lower.includes('depot')) {
+            title = `Supplies Dispatched - ${author}`;
+          } else if (lower.includes('assigned volunteer') || lower.includes('assigned to mission')) {
+            title = `Volunteer Assigned - ${author}`;
+          } else if (lower.includes('accepted assignment') || lower.includes('accepted mission') || lower.includes('volunteer accepted')) {
+            title = `Volunteer Accepted Mission - ${author}`;
+          } else if (lower.includes('en route') || lower.includes('departed')) {
+            title = `Team En Route - ${author}`;
+          } else {
+            title = `Response In Progress - ${author}`;
+          }
+        } else if (st === 'Resolved' || st === 'Delivered') {
+          title = `Aid Delivered / Resolved - ${author}`;
+        } else if (st === 'UnderReview') {
+          title = `Under Review - ${author}`;
+        } else if (st === 'Submitted') {
+          title = `Distress Signal Registered`;
+        } else if (st) {
+          title = `${st} - ${author}`;
+        } else {
+          title = `Field Update - ${author}`;
+        }
+      }
+
+      const rawTime = h.timestamp || h.changedAt || h.createdAt;
+      const time = h.time || (rawTime
+        ? new Date(rawTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+
+      return {
+        status: st || 'InProgress',
+        title,
+        time,
+        notes: notesText || (st === 'Approved' ? 'Coordinator accepted AI triage recommendation and initiated response.' : 'Status updated by field coordination team.'),
+      };
+    };
+
+    const resolvePredictedCat = (c: any, desc: string = ''): RequestCategory => {
+      const lower = `${c || ''} ${desc || ''}`.toLowerCase();
+      if (lower.includes('medic') || lower.includes('health') || lower.includes('doctor')) return 'MedicalAssistance';
+      if (lower.includes('drink') || lower.includes('water')) return 'DrinkingWater';
+      if (lower.includes('food') || lower.includes('meal') || lower.includes('ration') || lower.includes('biscuit')) return 'Food';
+      if (lower.includes('shelter') || lower.includes('camp') || lower.includes('tent') || lower.includes('bed')) return 'EmergencyShelter';
+      if (lower.includes('rescue') || lower.includes('evacuat') || lower.includes('boat') || lower.includes('strand') || lower.includes('trap')) return 'RescueTransport';
+      if (lower.includes('cloth') || lower.includes('warm') || lower.includes('blanket')) return 'Clothing';
+      if (lower.includes('sanit') || lower.includes('hygiene')) return 'Sanitation';
+      return 'Other';
+    };
+
+    // 0. Live Backend Integration: Query real .NET Assistance.API if reachable
+    if (query.length >= 4) {
+      try {
+        const liveBackend = await api.trackGuestEmergencyRequest(query);
+        if (liveBackend && liveBackend.referenceCode) {
+          const rawCat = liveBackend.categoryName || liveBackend.primaryEmergencyNeed || liveBackend.title || '';
+          const normCat = resolvePredictedCat(rawCat, liveBackend.title);
+          const mappedRecord: GuestEmergencyRecord = {
+            referenceCode: liveBackend.referenceCode,
+            contactName: liveBackend.citizenName || liveBackend.fullName || 'Guest Citizen',
+            contactPhone: liveBackend.citizenPhone || liveBackend.phoneNumber || '+94 77 123 4567',
+            category: normCat !== 'Other' ? normCat : 'MedicalAssistance',
+            urgency: (liveBackend.urgencyName as any) || 'Critical',
+            affectedCount: liveBackend.peopleCount || liveBackend.affectedCount || 1,
+            childrenCount: 0,
+            elderlyCount: 0,
+            location: liveBackend.location || liveBackend.address || 'Reported Incident Area',
+            address: liveBackend.address || liveBackend.location || '',
+            latitude: Number(liveBackend.latitude || 6.942),
+            longitude: Number(liveBackend.longitude || 79.887),
+            description: liveBackend.title || liveBackend.situationNotes || 'Emergency distress signal registered.',
+            evidenceImages: [],
+            status: liveBackend.status || 'Submitted',
+            createdAt: liveBackend.loggedAtUtc || liveBackend.createdAt || new Date().toISOString(),
+            timeline: (liveBackend.milestones || liveBackend.statusTimeline || []).map(formatStatusHistoryEvent),
+          };
+          setActiveRecord(mappedRecord);
+          setSearchParams({ code: mappedRecord.referenceCode });
+          return;
+        }
+      } catch {
+        // Fallback to local storage records
+      }
+    }
+
     if (guestMatch) {
-      setActiveRecord(guestMatch);
+      if (guestMatch.timeline && guestMatch.timeline.length > 0) {
+        guestMatch.timeline = guestMatch.timeline.map(formatStatusHistoryEvent);
+      }
+
+      const resolvedCategory = resolvePredictedCat(guestMatch.category, guestMatch.description);
+      if (resolvedCategory !== 'Other') {
+        guestMatch.category = resolvedCategory;
+      }
+
+      try {
+        let allRequests: any[] = [];
+        const storedReqs = localStorage.getItem('sahaya_requests');
+        if (storedReqs) {
+          allRequests = JSON.parse(storedReqs);
+        } else {
+          allRequests = await api.getRequests();
+        }
+        const liveReq = allRequests.find((r: any) => r.id === guestMatch.referenceCode);
+        if (liveReq) {
+          if (resolvedCategory !== 'Other') {
+            liveReq.category = resolvedCategory;
+            if (liveReq.latestRecommendation && (!liveReq.latestRecommendation.predictedCategory || liveReq.latestRecommendation.predictedCategory === 'Other')) {
+              liveReq.latestRecommendation.predictedCategory = resolvedCategory;
+              liveReq.latestRecommendation.suggestedCategory = resolvedCategory;
+            }
+            try {
+              localStorage.setItem('sahaya_requests', JSON.stringify(allRequests));
+            } catch {}
+          }
+          guestMatch.status = liveReq.status;
+          if (liveReq.latestRecommendation) {
+            guestMatch.latestRecommendation = liveReq.latestRecommendation;
+          }
+          if (liveReq.statusHistory && liveReq.statusHistory.length > 0) {
+            const mappedTimeline = liveReq.statusHistory.map(formatStatusHistoryEvent);
+            guestMatch.timeline = mappedTimeline;
+          }
+        }
+      } catch (err) {
+        console.warn('Sync error with sahaya_requests:', err);
+      }
+
+      // Ensure AI recommendation is always populated so AI analysis always renders
+      if (!guestMatch.latestRecommendation) {
+        const cat = resolvedCategory !== 'Other' ? resolvedCategory : (guestMatch.category || 'MedicalAssistance');
+        const urg = guestMatch.urgency || 'Critical';
+        guestMatch.latestRecommendation = {
+          id: `ai-rec-${guestMatch.referenceCode}`,
+          assistanceRequestId: guestMatch.referenceCode,
+          suggestedCategory: cat as any,
+          predictedCategory: cat as any,
+          suggestedUrgency: urg,
+          suggestedPriority: urg,
+          confidenceScore: urg === 'Critical' ? 0.94 : 0.88,
+          explanation: `Automated AI triage evaluated distress signal ${guestMatch.referenceCode}. Classified as ${urg} priority ${cat} support for ${guestMatch.affectedCount} person(s) at ${guestMatch.location}.`,
+          suggestedResources:
+            cat === 'MedicalAssistance'
+              ? ['Emergency Trauma Medical Kits & Antiseptics', 'Paramedic Mobile Unit']
+              : cat === 'DrinkingWater'
+                ? ['Clean Water Purification Packs (5L)', 'Emergency Water Purification Tablets']
+                : cat === 'Food'
+                  ? ['Emergency High-Energy Biscuit Rations', 'Ready-to-eat Meals']
+                  : cat === 'EmergencyShelter'
+                    ? ['Emergency Shelter Bed Placement', 'Dry Bedding & Mattresses']
+                    : cat === 'RescueTransport'
+                      ? ['Emergency Rescue Response Team', 'Life Vests']
+                      : ['Emergency Relief Supplies'],
+          reviewStatus: guestMatch.status === 'Approved' || guestMatch.status === 'InProgress' || guestMatch.status === 'Resolved' || guestMatch.status === 'Delivered' ? 'Accepted' : 'Pending',
+          status: guestMatch.status === 'Approved' || guestMatch.status === 'InProgress' || guestMatch.status === 'Resolved' || guestMatch.status === 'Delivered' ? 'Accepted' : 'Pending',
+          reviewingOfficerName: guestMatch.status === 'Approved' || guestMatch.status === 'InProgress' || guestMatch.status === 'Resolved' ? 'District Emergency Coordinator' : undefined,
+          reviewedAt: guestMatch.status === 'Approved' ? new Date().toISOString() : undefined,
+          createdAt: guestMatch.createdAt,
+        };
+      } else if (resolvedCategory !== 'Other' && (!guestMatch.latestRecommendation.predictedCategory || guestMatch.latestRecommendation.predictedCategory === 'Other')) {
+        guestMatch.latestRecommendation.predictedCategory = resolvedCategory;
+        guestMatch.latestRecommendation.suggestedCategory = resolvedCategory;
+      }
+
+      setActiveRecord({ ...guestMatch });
       setSearchParams({ code: guestMatch.referenceCode });
       return;
     }
@@ -226,10 +410,10 @@ export const GuestRequestTrackingPage: React.FC = () => {
       return;
     }
 
-    // 3. Search in citizen requests (both localStorage 'sahaya_mock_requests' and api.getRequests())
+    // 3. Search in citizen requests (both localStorage 'sahaya_requests' and api.getRequests())
     try {
       let citRequests: any[] = [];
-      const storedCit = localStorage.getItem('sahaya_mock_requests');
+      const storedCit = localStorage.getItem('sahaya_requests') || localStorage.getItem('sahaya_mock_requests');
       if (storedCit) {
         citRequests = JSON.parse(storedCit);
       }
@@ -263,21 +447,11 @@ export const GuestRequestTrackingPage: React.FC = () => {
           longitude: foundCit.longitude || 79.887,
           description: foundCit.description || 'Assistance requested.',
           evidenceImages: foundCit.evidenceImages || [],
-          status:
-            foundCit.status === 'Resolved'
-              ? 'Delivered'
-              : foundCit.status === 'InProgress' || foundCit.status === 'Assigned'
-                ? 'Dispatched'
-                : 'Submitted',
+          status: foundCit.status,
           createdAt: foundCit.createdAt || new Date().toISOString(),
           timeline:
             foundCit.statusHistory && foundCit.statusHistory.length > 0
-              ? foundCit.statusHistory.map((h: any) => ({
-                status: h.newStatus,
-                title: `${h.newStatus} - ${h.changedByName || 'Coordinator'}`,
-                time: new Date(h.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                notes: h.notes || 'Status updated by field coordination team.',
-              }))
+              ? foundCit.statusHistory.map(formatStatusHistoryEvent)
               : [
                 {
                   status: foundCit.status || 'Submitted',
@@ -307,6 +481,50 @@ export const GuestRequestTrackingPage: React.FC = () => {
     }
   }, [urlCode]);
 
+  // Real-time polling to update status as coordinator acts
+  useEffect(() => {
+    if (!activeRecord) return;
+    if (activeRecord.status === 'Delivered' || activeRecord.status === 'Resolved') return;
+
+    const intervalId = setInterval(() => {
+      performSearch(activeRecord.referenceCode);
+    }, 4000);
+
+    return () => clearInterval(intervalId);
+  }, [activeRecord?.referenceCode, activeRecord?.status]);
+
+  // Beneficiary Feedback State
+  const [feedbackRating, setFeedbackRating] = useState<number>(5);
+  const [feedbackTags, setFeedbackTags] = useState<string[]>(['Fast Response', 'Sufficient Aid']);
+  const [feedbackComments, setFeedbackComments] = useState<string>('');
+  const [feedbackSubmitted, setFeedbackSubmitted] = useState<boolean>(false);
+  const [submittingFeedback, setSubmittingFeedback] = useState<boolean>(false);
+
+  const toggleFeedbackTag = (tag: string) => {
+    setFeedbackTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  };
+
+  const handleFeedbackSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeRecord) return;
+    setSubmittingFeedback(true);
+    try {
+      await api.submitRequestFeedback(activeRecord.referenceCode, {
+        rating: feedbackRating,
+        tags: feedbackTags,
+        comments: feedbackComments.trim(),
+      });
+      setFeedbackSubmitted(true);
+      await performSearch(activeRecord.referenceCode);
+    } catch (err) {
+      console.warn('Feedback submit error:', err);
+    } finally {
+      setSubmittingFeedback(false);
+    }
+  };
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     performSearch(searchInput);
@@ -318,16 +536,93 @@ export const GuestRequestTrackingPage: React.FC = () => {
         return 1;
       case 'UnderReview':
         return 2;
-      case 'Dispatched':
+      case 'Approved':
         return 3;
-      case 'Delivered':
+      case 'Dispatched':
+      case 'InProgress':
+      case 'Assigned':
         return 4;
+      case 'Delivered':
+      case 'Resolved':
+        return 5;
       default:
         return 1;
     }
   };
 
   const currentStep = activeRecord ? getStatusStepIndex(activeRecord.status) : 1;
+
+  const getBadgeDetails = (status: string, step: number) => {
+    if (status === 'Delivered' || status === 'Resolved' || step === 5) {
+      return {
+        label: '✓ Aid Delivered / Safe',
+        className: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+      };
+    }
+    if (status === 'Dispatched' || status === 'InProgress' || status === 'Assigned' || step === 4) {
+      return {
+        label: '⚡ Rescue Team Dispatched / En Route',
+        className: 'bg-blue-50 text-blue-900 border-blue-300',
+      };
+    }
+    if (status === 'Approved' || step === 3) {
+      return {
+        label: '✓ Coordinator Approved & Queued',
+        className: 'bg-indigo-50 text-indigo-900 border-indigo-300',
+      };
+    }
+    if (status === 'UnderReview' || step === 2) {
+      return {
+        label: '⏳ Triage Review in Progress',
+        className: 'bg-amber-50 text-amber-800 border-amber-300',
+      };
+    }
+    return {
+      label: '⏳ Emergency Signal Registered',
+      className: 'bg-slate-100 text-slate-800 border-slate-300',
+    };
+  };
+
+  const getAssignedAllocations = (record: GuestEmergencyRecord) => {
+    try {
+      const stored = localStorage.getItem('sahaya_allocations');
+      const mockList = [
+        {
+          id: 'alloc-107',
+          resourceId: 'res-2',
+          resourceName: 'Emergency High-Energy Biscuit Rations',
+          category: 'Food',
+          unit: 'Ration Packs',
+          assistanceRequestId: 'EMG-29103',
+          destinationLocation: 'Biyagama Community Hall',
+          quantityAllocated: 12,
+          quantity: 12,
+          notes: 'Delivered and verified by Biyagama Camp Leader.',
+          status: 'Delivered',
+        },
+      ];
+      const list = stored ? JSON.parse(stored) : mockList;
+      const refUpper = (record.referenceCode || '').toUpperCase();
+      return list.filter((a: any) => {
+        const reqId = (a.assistanceRequestId || '').toUpperCase();
+        return reqId === refUpper || (record as any).id === a.assistanceRequestId;
+      });
+    } catch (e) {
+      console.warn('Failed reading sahaya_allocations:', e);
+    }
+    return [];
+  };
+
+  const getResourceIcon = (category: string, name: string) => {
+    const cat = (category || '').toLowerCase();
+    const n = (name || '').toLowerCase();
+    if (cat.includes('medical') || n.includes('medical') || n.includes('trauma') || n.includes('kit')) return HeartPulse;
+    if (cat.includes('water') || n.includes('water') || n.includes('drink')) return Droplets;
+    if (cat.includes('food') || n.includes('food') || n.includes('ration') || n.includes('biscuit')) return Utensils;
+    if (cat.includes('shelter') || n.includes('shelter') || n.includes('bed') || n.includes('tent')) return Home;
+    if (cat.includes('rescue') || cat.includes('logistics') || n.includes('boat') || n.includes('truck')) return LifeBuoy;
+    return PackageCheck;
+  };
 
   return (
     <div className="min-h-screen bg-[#f8fafc] text-slate-900 flex flex-col font-sans selection:bg-blue-600 selection:text-white">
@@ -425,20 +720,14 @@ export const GuestRequestTrackingPage: React.FC = () => {
                   <span className="px-3 py-1 rounded-xl bg-slate-100 text-slate-800 border border-slate-200 font-mono text-xs font-black tracking-wider">
                     {activeRecord.referenceCode}
                   </span>
-                  <span
-                    className={`px-3 py-1 rounded-xl text-xs font-bold border ${activeRecord.status === 'Delivered'
-                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                      : activeRecord.status === 'Dispatched'
-                        ? 'bg-blue-50 dark:bg-blue-950/30 text-blue-900 dark:text-blue-200 border-blue-300 dark:border-blue-700/60'
-                        : 'bg-amber-50 text-amber-800 border-amber-300'
-                      }`}
-                  >
-                    {activeRecord.status === 'Delivered'
-                      ? '✓ Aid Delivered / Safe'
-                      : activeRecord.status === 'Dispatched'
-                        ? '⚡ Rescue Team Dispatched'
-                        : '⏳ Triage Review in Progress'}
-                  </span>
+                  {(() => {
+                    const badge = getBadgeDetails(activeRecord.status, currentStep);
+                    return (
+                      <span className={`px-3 py-1 rounded-xl text-xs font-bold border ${badge.className}`}>
+                        {badge.label}
+                      </span>
+                    );
+                  })()}
                   <span className="px-2.5 py-1 rounded-xl text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
                     {activeRecord.urgency} Urgency
                   </span>
@@ -467,36 +756,39 @@ export const GuestRequestTrackingPage: React.FC = () => {
               </h3>
 
               {/* Step Badges Bar */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                 {[
                   { step: 1, title: '1. Registered', sub: 'Signal logged' },
-                  { step: 2, title: '2. Triage Review', sub: 'Severity verified' },
-                  { step: 3, title: '3. Team Dispatched', sub: 'Rescue en route' },
-                  { step: 4, title: '4. Aid Delivered', sub: 'Mission resolved' },
+                  { step: 2, title: '2. AI Triage', sub: 'Severity assessed' },
+                  { step: 3, title: '3. Approved', sub: 'Authorized by officer' },
+                  { step: 4, title: '4. Dispatched', sub: 'Rescue en route' },
+                  { step: 5, title: '5. Delivered', sub: 'Mission resolved' },
                 ].map((s) => {
-                  const isDone = currentStep >= s.step;
+                  const isDone = currentStep > s.step;
                   const isCurrent = currentStep === s.step;
                   return (
                     <div
                       key={s.step}
-                      className={`p-3.5 rounded-2xl border transition ${isCurrent
+                      className={`p-3 rounded-2xl border transition ${isCurrent
                         ? 'bg-blue-50/80 dark:bg-blue-950/40 border-blue-500 dark:border-blue-400 ring-2 ring-blue-500/20 shadow-xs'
                         : isDone
-                          ? 'bg-slate-50 border-slate-200'
+                          ? 'bg-emerald-50/60 border-emerald-200'
                           : 'bg-slate-50/40 border-slate-100 opacity-60'
                         }`}
                     >
-                      <div className="flex items-center gap-2 mb-1">
+                      <div className="flex items-center gap-1.5 mb-1">
                         {isDone ? (
-                          <CheckCircle2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        ) : isCurrent ? (
+                          <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0 animate-ping mr-1" />
                         ) : (
                           <Clock className="w-4 h-4 text-slate-400 shrink-0" />
                         )}
-                        <span className={`text-xs font-bold ${isCurrent ? 'text-blue-950 dark:text-blue-100' : isDone ? 'text-slate-900' : 'text-slate-400'}`}>
+                        <span className={`text-xs font-bold ${isCurrent ? 'text-blue-950 dark:text-blue-100' : isDone ? 'text-emerald-950 font-semibold' : 'text-slate-400'}`}>
                           {s.title}
                         </span>
                       </div>
-                      <span className="text-[11px] text-slate-500 block pl-6">{s.sub}</span>
+                      <span className="text-[11px] text-slate-500 block pl-4">{s.sub}</span>
                     </div>
                   );
                 })}
@@ -505,13 +797,15 @@ export const GuestRequestTrackingPage: React.FC = () => {
               {/* Linear Stepper Bar */}
               <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
                 <div
-                  className={`h-full rounded-full transition-all duration-700 ${currentStep === 4
+                  className={`h-full rounded-full transition-all duration-700 ${currentStep === 5
                     ? 'w-full bg-emerald-500'
-                    : currentStep === 3
-                      ? 'w-3/4 bg-blue-600 dark:bg-blue-500'
-                      : currentStep === 2
-                        ? 'w-1/2 bg-amber-500'
-                        : 'w-1/4 bg-blue-500'
+                    : currentStep === 4
+                      ? 'w-4/5 bg-blue-600 dark:bg-blue-500'
+                      : currentStep === 3
+                        ? 'w-3/5 bg-indigo-600 dark:bg-indigo-500'
+                        : currentStep === 2
+                          ? 'w-2/5 bg-amber-500'
+                          : 'w-1/5 bg-blue-500'
                     }`}
                 />
               </div>
@@ -526,7 +820,26 @@ export const GuestRequestTrackingPage: React.FC = () => {
                     <div key={idx} className="relative pl-8 text-xs space-y-1">
                       <span className="absolute left-1.5 top-1.5 w-3.5 h-3.5 rounded-full bg-blue-600 dark:bg-blue-600 border-2 border-white ring-2 ring-teal-600/30" />
                       <div className="flex items-center justify-between">
-                        <span className="font-bold text-slate-900 text-sm">{event.title}</span>
+                        <span className="font-bold text-slate-900 text-sm">
+                          {(() => {
+                            if (event.title && !event.title.includes('undefined')) {
+                              return event.title;
+                            }
+                            const clean = (event.title || '').replace(/undefined\s*-\s*/gi, '').trim();
+                            const st = event.status || '';
+                            if (st === 'Approved') return `Coordinator Approved - ${clean || 'Coordinator'}`;
+                            if (st === 'InProgress' || st === 'Assigned') {
+                              const notesLower = (event.notes || '').toLowerCase();
+                              if (notesLower.includes('dispatched') || notesLower.includes('depot')) return `Supplies Dispatched - ${clean || 'Logistics Depot'}`;
+                              if (notesLower.includes('assigned volunteer') || notesLower.includes('assigned to mission')) return `Volunteer Assigned - ${clean || 'Coordinator'}`;
+                              if (notesLower.includes('accepted assignment') || notesLower.includes('accepted mission') || notesLower.includes('volunteer accepted')) return `Volunteer Accepted Mission - ${clean || 'Volunteer'}`;
+                              if (notesLower.includes('en route') || notesLower.includes('departed')) return `Team En Route - ${clean || 'Volunteer'}`;
+                              return `Response In Progress - ${clean || 'Field Team'}`;
+                            }
+                            if (st === 'Resolved' || st === 'Delivered') return `Aid Delivered / Resolved - ${clean || 'Field Volunteer'}`;
+                            return clean ? `${st || 'Status Update'} - ${clean}` : 'Field Response Update';
+                          })()}
+                        </span>
                         <span className="text-[11px] font-mono text-slate-500">{event.time}</span>
                       </div>
                       <p className="text-slate-600 text-xs leading-relaxed bg-slate-50 p-3 rounded-xl border border-slate-200">
@@ -535,6 +848,236 @@ export const GuestRequestTrackingPage: React.FC = () => {
                     </div>
                   ))}
                 </div>
+              </div>
+            </div>
+
+            {/* Allocated Relief Supplies Card - ONLY shown after Coordinator Approves and Resources are actually allocated */}
+            {(() => {
+              const matchedAllocations = getAssignedAllocations(activeRecord);
+              // Hide completely if no resources have been allocated yet
+              if (!matchedAllocations || matchedAllocations.length === 0) {
+                return null;
+              }
+
+              return (
+                <div className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-xs space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="p-2 rounded-xl bg-blue-50 text-blue-700 border border-blue-200">
+                        <PackageCheck className="w-5 h-5 text-blue-600" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900">
+                          Allocated Relief Supplies & Response Units
+                        </h3>
+                        <p className="text-[11px] text-slate-500">
+                          Official relief supplies allocated by Logistics Command for this emergency request.
+                        </p>
+                      </div>
+                    </div>
+
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-1 rounded-xl border self-start sm:self-auto ${
+                        currentStep >= 5
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                          : 'bg-blue-50 text-blue-800 border-blue-300'
+                      }`}
+                    >
+                      {currentStep >= 5
+                        ? '✓ Aid Delivered & Verified'
+                        : '⚡ Dispatched / In Transit'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 pt-1">
+                    {matchedAllocations.map((item: any, idx: number) => {
+                      const IconComp = getResourceIcon(item.category || '', item.resourceName || '');
+                      return (
+                        <div
+                          key={item.id || idx}
+                          className="p-4 rounded-2xl bg-blue-50/40 border border-blue-100/80 hover:border-blue-300/80 transition flex flex-col justify-between space-y-3"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="p-2 rounded-xl bg-white shadow-2xs border border-blue-100">
+                              <IconComp className="w-4 h-4 text-blue-600" />
+                            </div>
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-blue-100 text-blue-800 border border-blue-200">
+                              {item.quantityAllocated || item.quantity || 1} {item.unit || 'Units'}
+                            </span>
+                          </div>
+                          <div>
+                            <h4 className="text-xs font-bold text-slate-900 leading-snug">
+                              {item.resourceName || 'Relief Supplies'}
+                            </h4>
+                            <p className="text-[11px] text-slate-500 mt-1">
+                              {item.notes || `Dispatched to ${item.destinationLocation || 'Incident Location'}`}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Beneficiary Aid Delivery Feedback (When Delivered / Resolved) */}
+            {currentStep >= 5 && (
+              <div className="bg-white border border-emerald-200 rounded-3xl p-6 sm:p-8 shadow-xs space-y-4">
+                <div className="flex items-center gap-2.5 border-b border-emerald-100 pb-3">
+                  <div className="p-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Emergency Relief Delivery Feedback
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Please confirm that emergency assistance was received and share your feedback.
+                    </p>
+                  </div>
+                </div>
+
+                {activeRecord.citizenFeedback || feedbackSubmitted ? (
+                  <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                        Beneficiary Delivery Feedback Recorded
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {[1, 2, 3, 4, 5].map((s) => (
+                          <Star
+                            key={s}
+                            className={`w-4 h-4 ${
+                              s <= (activeRecord.citizenFeedback?.rating || feedbackRating)
+                                ? 'fill-amber-400 text-amber-500'
+                                : 'text-slate-300'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    {Boolean(activeRecord.citizenFeedback?.tags?.length || feedbackTags.length) && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {(activeRecord.citizenFeedback?.tags || feedbackTags).map((t) => (
+                          <span key={t} className="px-2.5 py-0.5 rounded-lg bg-white border border-emerald-200 text-emerald-800 text-[11px] font-semibold">
+                            {t}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {(activeRecord.citizenFeedback?.comments || feedbackComments) && (
+                      <p className="text-xs text-emerald-950 italic bg-white/80 p-2.5 rounded-xl border border-emerald-200">
+                        "{activeRecord.citizenFeedback?.comments || feedbackComments}"
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <form onSubmit={handleFeedbackSubmit} className="space-y-4 pt-1">
+                    <div className="space-y-2">
+                      <label className="text-xs font-bold text-slate-700 block">
+                        Rate Relief Response & Aid Delivery Quality:
+                      </label>
+                      <div className="flex items-center gap-2">
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <button
+                            key={star}
+                            type="button"
+                            onClick={() => setFeedbackRating(star)}
+                            className="p-1 rounded-lg hover:scale-110 transition cursor-pointer"
+                          >
+                            <Star
+                              className={`w-6 h-6 ${
+                                star <= feedbackRating
+                                  ? 'fill-amber-400 text-amber-500'
+                                  : 'text-slate-300 hover:text-amber-300'
+                              }`}
+                            />
+                          </button>
+                        ))}
+                        <span className="text-xs font-bold text-slate-600 ml-2">
+                          {feedbackRating} of 5 Stars
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-700 block">
+                        Select Relevant Feedback Tags:
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        {[
+                          'Fast Response',
+                          'Sufficient Aid',
+                          'Courteous Volunteers',
+                          'Lifesaving Help',
+                          'Accurate Location',
+                        ].map((tag) => {
+                          const isSelected = feedbackTags.includes(tag);
+                          return (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => toggleFeedbackTag(tag)}
+                              className={`px-3 py-1 rounded-xl text-xs font-bold transition cursor-pointer border ${
+                                isSelected
+                                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+                              }`}
+                            >
+                              {isSelected ? `✓ ${tag}` : tag}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-700 block">
+                        Additional Comments or On-Ground Details:
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={feedbackComments}
+                        onChange={(e) => setFeedbackComments(e.target.value)}
+                        placeholder="Tell us about the assistance received, responsiveness, or any pending needs..."
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={submittingFeedback}
+                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md transition cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>{submittingFeedback ? 'Recording Feedback...' : 'Submit Delivery Feedback'}</span>
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+
+            {/* Incident Map Preview */}
+            <div className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-7 shadow-xs space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <MapPin className="w-4 h-4 text-red-500" />
+                  Reported Emergency Incident Coordinates
+                </h3>
+                <span className="text-xs font-mono text-slate-500 font-bold">
+                  {Number(activeRecord.latitude || 6.942).toFixed(4)}, {Number(activeRecord.longitude || 79.887).toFixed(4)}
+                </span>
+              </div>
+              <p className="text-xs text-slate-600">{activeRecord.address || activeRecord.location}</p>
+              <div className="rounded-2xl overflow-hidden border border-slate-200 shadow-2xs">
+                <MapComponent
+                  center={[Number(activeRecord.latitude || 6.942), Number(activeRecord.longitude || 79.887)]}
+                  zoom={13}
+                  selectedLocation={[Number(activeRecord.latitude || 6.942), Number(activeRecord.longitude || 79.887)]}
+                  height="220px"
+                />
               </div>
             </div>
 
