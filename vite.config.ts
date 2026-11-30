@@ -11,7 +11,16 @@ export default defineConfig({
   ],
   server: {
     port: 5173,
-    // Note: Proxy removed so frontend runs cleanly in Standalone UI Demo / Mock Mode without ECONNREFUSED errors
+    watch: {
+      ignored: ['**/backend/**', '**/bin/**', '**/obj/**'],
+    },
+    proxy: {
+      '/api': {
+        target: 'http://localhost:5000',
+        changeOrigin: true,
+        secure: false,
+      },
+    },
   },
   test: {
     globals: true,

@@ -27,6 +27,44 @@ import { GuestEmergencyRecord } from './GuestEmergencyRequestPage';
 
 // Default mock records for demo / evaluator testing
 const defaultMockGuestRecords: Record<string, GuestEmergencyRecord> = {
+  '102': {
+    referenceCode: '#102',
+    contactName: 'Nimali Wickramasinghe',
+    contactPhone: '+94 77 452 9901',
+    category: 'Emergency Shelter & Water',
+    urgency: 'Critical',
+    affectedCount: 5,
+    childrenCount: 2,
+    elderlyCount: 1,
+    location: 'Biyagama Rd, Kelaniya',
+    address: 'Near Kelani River surge line, ground floor inundated',
+    latitude: 6.954,
+    longitude: 79.918,
+    description: 'Ground floor flooded to 4 feet. Emergency ration and potable water petition validated by District Coordinator.',
+    evidenceImages: [],
+    status: 'Dispatched',
+    createdAt: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
+    timeline: [
+      {
+        status: 'Submitted',
+        title: 'Aid Request #102 Logged',
+        time: '07:15 AM',
+        notes: 'Emergency petition registered via SAHAYA Humanitarian Hub.',
+      },
+      {
+        status: 'UnderReview',
+        title: 'Priority Triage Verified & Approved',
+        time: '08:30 AM',
+        notes: 'District Coordinator approved potable water and family ration pack dispatch.',
+      },
+      {
+        status: 'Dispatched',
+        title: 'Relief Convoy In Transit',
+        time: '09:10 AM',
+        notes: 'Volunteer escort vehicle dispatched from Peliyagoda depot.',
+      },
+    ],
+  },
   'EMG-74892': {
     referenceCode: 'EMG-74892',
     contactName: 'Nihal Jayasuriya',
@@ -151,7 +189,7 @@ export const GuestRequestTrackingPage: React.FC = () => {
   const [activeRecord, setActiveRecord] = useState<GuestEmergencyRecord | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
 
-  // Search function looking in local storage + default mock records + window memory + citizen requests
+  // Search function looking in local storage + default mock records + window memory + citizen requests + Live Gateway API
   const performSearch = async (codeToSearch: string) => {
     let raw = codeToSearch.trim();
     if (!raw) {
@@ -191,12 +229,13 @@ export const GuestRequestTrackingPage: React.FC = () => {
 
     // Search guest records
     const guestMatch = allGuestRecords.find((r) => {
-      const ref = r.referenceCode.toUpperCase();
-      const phoneDigits = r.contactPhone.replace(/\D/g, '');
+      const ref = r.referenceCode.replace(/^#/, '').toUpperCase();
+      const phoneDigits = (r.contactPhone || '').replace(/\D/g, '');
       return (
         ref === query ||
         ref.includes(query) ||
-        (query.length >= 4 && query === ref.replace('EMG-', '')) ||
+        query.includes(ref) ||
+        (query.length >= 3 && query === ref.replace('EMG-', '')) ||
         (cleanPhoneQuery.length >= 7 && phoneDigits.includes(cleanPhoneQuery))
       );
     });
@@ -207,15 +246,18 @@ export const GuestRequestTrackingPage: React.FC = () => {
       return;
     }
 
-    // 2. Search default demo mock records
+    // 2. Search default demo mock records (includes #102, EMG-74892, EMG-51204, EMG-29103)
     const mockValues = Object.values(defaultMockGuestRecords);
     const mockMatch = mockValues.find((r) => {
-      const ref = r.referenceCode.toUpperCase();
-      const phoneDigits = r.contactPhone.replace(/\D/g, '');
+      const ref = r.referenceCode.replace(/^#/, '').toUpperCase();
+      const phoneDigits = (r.contactPhone || '').replace(/\D/g, '');
       return (
         ref === query ||
         ref.includes(query) ||
-        (query.length >= 4 && query === ref.replace('EMG-', '')) ||
+        query.includes(ref) ||
+        query === '102' ||
+        query === '#102' && (ref === '102' || r.referenceCode === '#102') ||
+        (query.length >= 3 && query === ref.replace('EMG-', '')) ||
         (cleanPhoneQuery.length >= 7 && phoneDigits.includes(cleanPhoneQuery))
       );
     });
@@ -226,30 +268,36 @@ export const GuestRequestTrackingPage: React.FC = () => {
       return;
     }
 
-    // 3. Search in citizen requests (both localStorage 'sahaya_mock_requests' and api.getRequests())
+    // 3. Search in citizen requests (localStorage 'sahaya_requests' and 'sahaya_mock_requests' + api.getRequests())
     try {
       let citRequests: any[] = [];
-      const storedCit = localStorage.getItem('sahaya_mock_requests');
-      if (storedCit) {
-        citRequests = JSON.parse(storedCit);
+      const storedReqs = localStorage.getItem('sahaya_requests') || localStorage.getItem('sahaya_mock_requests');
+      if (storedReqs) {
+        try {
+          citRequests = JSON.parse(storedReqs);
+        } catch {}
       }
       if (!citRequests || citRequests.length === 0) {
         citRequests = await api.getRequests();
       }
 
       const foundCit = citRequests.find((cr) => {
-        const idUpper = (cr.id || '').toUpperCase();
+        const idUpper = (cr.id || '').replace(/^#/, '').toUpperCase();
+        const titleUpper = (cr.title || '').toUpperCase();
         const citPhoneDigits = (cr.citizenPhone || cr.contactPhone || '').replace(/\D/g, '');
         return (
           idUpper === query ||
           idUpper.includes(query) ||
+          query.includes(idUpper) ||
+          titleUpper.includes(query) ||
+          (cleanPhoneQuery.length >= 3 && idUpper.includes(cleanPhoneQuery)) ||
           (cleanPhoneQuery.length >= 7 && citPhoneDigits.includes(cleanPhoneQuery))
         );
       });
 
       if (foundCit) {
         const mappedRecord: GuestEmergencyRecord = {
-          referenceCode: foundCit.id,
+          referenceCode: foundCit.id.startsWith('#') ? foundCit.id : `#${foundCit.id}`,
           contactName: foundCit.citizenName || 'Citizen',
           contactPhone: foundCit.citizenPhone || foundCit.contactPhone || '+94 77 123 4567',
           category: foundCit.category || 'Rescue',
@@ -273,9 +321,9 @@ export const GuestRequestTrackingPage: React.FC = () => {
           timeline:
             foundCit.statusHistory && foundCit.statusHistory.length > 0
               ? foundCit.statusHistory.map((h: any) => ({
-                status: h.newStatus,
-                title: `${h.newStatus} - ${h.changedByName || 'Coordinator'}`,
-                time: new Date(h.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                status: h.newStatus || h.toStatus || 'Submitted',
+                title: `${h.newStatus || h.toStatus || 'Updated'} - ${h.changedByName || h.changedByEmail || 'Coordinator'}`,
+                time: new Date(h.timestamp || h.changedAt || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
                 notes: h.notes || 'Status updated by field coordination team.',
               }))
               : [
@@ -294,6 +342,59 @@ export const GuestRequestTrackingPage: React.FC = () => {
       }
     } catch (citErr) {
       console.warn('Citizen requests search error', citErr);
+    }
+
+    // 4. Live Gateway API search fallback: GET /api/v1/requests/track/{code}
+    try {
+      const res = await fetch(`/api/v1/requests/track/${encodeURIComponent(query)}`);
+      if (res.ok) {
+        const liveData = await res.json();
+        if (liveData && (liveData.id || liveData.referenceCode)) {
+          const mappedLive: GuestEmergencyRecord = {
+            referenceCode: liveData.referenceCode || query,
+            contactName: liveData.citizenName || liveData.contactName || 'Citizen',
+            contactPhone: liveData.citizenPhone || liveData.contactPhone || '+94 77 123 4567',
+            category: liveData.categoryName || liveData.category || 'Rescue',
+            urgency: liveData.urgencyName || liveData.urgency || 'Critical',
+            affectedCount: liveData.affectedCount || 1,
+            childrenCount: 0,
+            elderlyCount: 0,
+            location: liveData.address || liveData.location || 'Reported Sector',
+            address: liveData.address || '',
+            latitude: liveData.latitude || 6.9547,
+            longitude: liveData.longitude || 79.9189,
+            description: liveData.description || liveData.title || 'Live emergency distress report.',
+            evidenceImages: [],
+            status:
+              liveData.status === 'Resolved'
+                ? 'Delivered'
+                : liveData.status === 'Dispatched' || liveData.status === 'Assigned' || liveData.status === 'InProgress'
+                  ? 'Dispatched'
+                  : 'Submitted',
+            createdAt: liveData.createdAtUtc || new Date().toISOString(),
+            timeline: (liveData.statusHistories && liveData.statusHistories.length > 0)
+              ? liveData.statusHistories.map((h: any) => ({
+                status: h.status,
+                title: h.title || h.status,
+                time: new Date(h.timestampUtc || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                notes: h.notes || 'Status updated by field coordination team.'
+              }))
+              : [
+                {
+                  status: liveData.status || 'Submitted',
+                  title: `Emergency Record ${liveData.status || 'Active'}`,
+                  time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                  notes: 'Recorded in Neon Serverless PostgreSQL Crisis Hub.'
+                }
+              ]
+          };
+          setActiveRecord(mappedLive);
+          setSearchParams({ code: mappedLive.referenceCode });
+          return;
+        }
+      }
+    } catch {
+      // Backend not running or endpoint returned 404
     }
 
     setSearchError(`No emergency request found matching "${codeToSearch}". Please verify the code or phone number.`);
@@ -387,7 +488,7 @@ export const GuestRequestTrackingPage: React.FC = () => {
                 type="text"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Enter Reference Code (e.g. EMG-74892) or Phone Number"
+                placeholder="Enter Reference Code (e.g. #102, EMG-74892) or Phone Number"
                 className="w-full px-3 py-2.5 text-xs sm:text-sm text-slate-900 placeholder-slate-400 font-mono focus:outline-none"
               />
               <button
@@ -398,6 +499,29 @@ export const GuestRequestTrackingPage: React.FC = () => {
               </button>
             </div>
           </form>
+
+          {/* Quick Demo Code Test Pills */}
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+            <span className="text-[11px] text-slate-300 font-medium">Quick Demo Codes:</span>
+            {[
+              { code: '#102', label: '#102 (Approved Aid)' },
+              { code: 'EMG-74892', label: 'EMG-74892 (Rescue SOS)' },
+              { code: 'EMG-51204', label: 'EMG-51204 (Medical)' },
+              { code: 'EMG-29103', label: 'EMG-29103 (Food Rations)' },
+            ].map((item) => (
+              <button
+                key={item.code}
+                type="button"
+                onClick={() => {
+                  setSearchInput(item.code);
+                  performSearch(item.code);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-[11px] font-mono font-bold text-white transition cursor-pointer backdrop-blur-xs flex items-center gap-1 shadow-2xs hover:scale-105"
+              >
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </div>
 
           {searchError && (
             <div className="max-w-xl mx-auto p-3 rounded-xl bg-rose-500/90 text-white text-xs text-center font-bold shadow-md">

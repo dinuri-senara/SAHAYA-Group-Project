@@ -314,6 +314,7 @@ export interface Donation {
 export interface NotificationItem {
   id: string;
   userId?: string;
+  targetRoles?: UserRole[]; // Targeted roles (e.g. ['Citizen'], ['Coordinator'], ['LogisticsManager'], ['Volunteer']). If omitted or empty, visible to all roles.
   title: string;
   message: string;
   type: 'Info' | 'Success' | 'Warning' | 'EmergencyAlert';

@@ -13,8 +13,10 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { NotificationItem } from '../types';
+import { useAuth } from '../context/AuthContext';
 
 export const NotificationDropdown: React.FC = () => {
+  const { user } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
@@ -45,7 +47,18 @@ export const NotificationDropdown: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const unreadCount = notifications.filter(n => !n.isRead).length;
+  // Filter notifications by active user's role (Role-Based Targeted Notifications)
+  const visibleNotifications = notifications.filter(n => {
+    // If no targetRoles or empty array, it's a platform-wide public broadcast
+    if (!n.targetRoles || n.targetRoles.length === 0) return true;
+    // Platform Administrator has supervisory oversight to inspect all alerts
+    if (user?.role === 'Admin') return true;
+    // Role-specific matching
+    if (!user?.role) return false;
+    return n.targetRoles.includes(user.role);
+  });
+
+  const unreadCount = visibleNotifications.filter(n => !n.isRead).length;
 
   const handleMarkAsRead = async (id: string) => {
     await api.markNotificationRead(id);
@@ -53,8 +66,12 @@ export const NotificationDropdown: React.FC = () => {
   };
 
   const handleMarkAllRead = async () => {
-    await api.markAllNotificationsRead();
-    setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+    await Promise.all(
+      visibleNotifications.filter(n => !n.isRead).map(n => api.markNotificationRead(n.id))
+    );
+    setNotifications(prev =>
+      prev.map(n => (visibleNotifications.some(v => v.id === n.id) ? { ...n, isRead: true } : n))
+    );
   };
 
   const handleClearSingle = async (e: React.MouseEvent, id: string) => {
@@ -64,8 +81,8 @@ export const NotificationDropdown: React.FC = () => {
   };
 
   const handleClearAll = async () => {
-    await api.clearAllNotifications();
-    setNotifications([]);
+    await Promise.all(visibleNotifications.map(n => api.clearNotification(n.id)));
+    setNotifications(prev => prev.filter(n => !visibleNotifications.some(v => v.id === n.id)));
   };
 
   const handleRestoreDefaults = async () => {
@@ -82,7 +99,7 @@ export const NotificationDropdown: React.FC = () => {
     }
   };
 
-  const filteredNotifications = notifications.filter(n => {
+  const filteredNotifications = visibleNotifications.filter(n => {
     if (filter === 'unread') return !n.isRead;
     return true;
   });
@@ -110,7 +127,14 @@ export const NotificationDropdown: React.FC = () => {
               <div className="p-1 rounded-lg bg-teal-500/10 text-teal-400">
                 <Bell className="w-4 h-4" />
               </div>
-              <span className="text-sm font-bold tracking-tight">Crisis Alerts & Center</span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm font-bold tracking-tight">Crisis Alerts</span>
+                {user?.role && (
+                  <span className="text-[10px] bg-slate-800 text-teal-300 border border-teal-500/30 px-1.5 py-0.5 rounded font-semibold">
+                    {user.role}
+                  </span>
+                )}
+              </div>
               {unreadCount > 0 && (
                 <span className="text-[11px] bg-rose-500/20 text-rose-300 border border-rose-500/30 px-2 py-0.5 rounded-full font-bold">
                   {unreadCount} new
@@ -130,7 +154,7 @@ export const NotificationDropdown: React.FC = () => {
                   <span className="hidden sm:inline">Mark all read</span>
                 </button>
               )}
-              {notifications.length > 0 && (
+              {visibleNotifications.length > 0 && (
                 <button
                   onClick={handleClearAll}
                   title="Clear all alerts"
@@ -144,7 +168,7 @@ export const NotificationDropdown: React.FC = () => {
           </div>
 
           {/* Filter Sub-Header Bar */}
-          {notifications.length > 0 && (
+          {visibleNotifications.length > 0 && (
             <div className="px-4 py-2 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
               <div className="flex items-center gap-1">
                 <button
@@ -155,7 +179,7 @@ export const NotificationDropdown: React.FC = () => {
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
-                  All ({notifications.length})
+                  All ({visibleNotifications.length})
                 </button>
                 <button
                   onClick={() => setFilter('unread')}
@@ -169,8 +193,8 @@ export const NotificationDropdown: React.FC = () => {
                 </button>
               </div>
 
-              <span className="text-[10px] text-slate-400 font-medium">
-                Live 30s Polling
+              <span className="text-[10px] text-teal-600 dark:text-teal-400 font-semibold bg-teal-50 dark:bg-teal-950/40 px-2 py-0.5 rounded-full border border-teal-200/50 dark:border-teal-800/50">
+                {user?.role ? `${user.role} View` : 'Public Alerts'}
               </span>
             </div>
           )}
@@ -193,16 +217,16 @@ export const NotificationDropdown: React.FC = () => {
                     : 'You have cleared all alerts or there are no new crisis dispatches.'}
                 </p>
 
-                {filter === 'unread' && notifications.length > 0 && (
+                {filter === 'unread' && visibleNotifications.length > 0 && (
                   <button
                     onClick={() => setFilter('all')}
                     className="mt-2 text-xs font-medium text-teal-600 dark:text-teal-400 hover:underline cursor-pointer"
                   >
-                    View all notifications ({notifications.length})
+                    View all notifications ({visibleNotifications.length})
                   </button>
                 )}
 
-                {notifications.length === 0 && (
+                {visibleNotifications.length === 0 && (
                   <button
                     onClick={handleRestoreDefaults}
                     className="mt-3 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 flex items-center gap-1.5 transition cursor-pointer"
@@ -241,6 +265,17 @@ export const NotificationDropdown: React.FC = () => {
                     <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 line-clamp-2 leading-relaxed">
                       {n.message}
                     </p>
+                    <div className="flex items-center gap-1.5 mt-1.5">
+                      {n.targetRoles && n.targetRoles.length > 0 ? (
+                        <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 border border-teal-200/50 dark:border-teal-800/50">
+                          Role: {n.targetRoles.join(', ')}
+                        </span>
+                      ) : (
+                        <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200/50 dark:border-amber-800/50">
+                          Public Broadcast
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {/* Right Actions: Read Indicator & Clear Single Button */}
@@ -266,9 +301,9 @@ export const NotificationDropdown: React.FC = () => {
           </div>
 
           {/* Footer Bar */}
-          {notifications.length > 0 && (
+          {visibleNotifications.length > 0 && (
             <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-              <span>{notifications.length} total alerts</span>
+              <span>{visibleNotifications.length} alerts for {user?.role || 'Guest'}</span>
               <button
                 onClick={handleRestoreDefaults}
                 className="text-[11px] text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-1 cursor-pointer"

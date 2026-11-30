@@ -338,16 +338,23 @@ export const GuestEmergencyRequestPage: React.FC = () => {
       } catch {}
     }
 
-    // Save in localStorage
+    // Save in localStorage (safeguarded against base64 image quota exceeded errors)
     try {
       const existing = localStorage.getItem('sahaya_guest_emergency_records');
       const records = existing ? JSON.parse(existing) : [];
       const safeRecord = {
         ...newRecord,
-        evidenceImages: (newRecord.evidenceImages || []).slice(0, 2),
+        evidenceImages: (newRecord.evidenceImages || []).slice(0, 1),
       };
       records.unshift(safeRecord);
-      localStorage.setItem('sahaya_guest_emergency_records', JSON.stringify(records));
+      try {
+        localStorage.setItem('sahaya_guest_emergency_records', JSON.stringify(records));
+      } catch {
+        // Quota fallback: strip heavy base64 strings so the tracking record always saves
+        const lightweightRecord = { ...newRecord, evidenceImages: [] };
+        const trimmed = [lightweightRecord, ...records.slice(0, 10).map((r: any) => ({ ...r, evidenceImages: [] }))];
+        localStorage.setItem('sahaya_guest_emergency_records', JSON.stringify(trimmed));
+      }
     } catch (e) {
       console.warn('Storage save error', e);
     }
